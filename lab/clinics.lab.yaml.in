@@ -1,0 +1,103 @@
+# Local-only lab. No PSTN carrier is involved.
+# setup.sh replaces __LAB_IP__ with the current WSL address.
+site:
+  timezone: Asia/Kolkata
+  server_ip: __LAB_IP__
+  admin_cidrs: [0.0.0.0/0]
+  client_cidrs: [0.0.0.0/0]
+  api_port: 7880
+  rtc_tcp_port: 7881
+  rtc_port_start: 50000
+  rtc_port_end: 50100
+  sip_port: 5060
+  sip_rtp_port_start: 10000
+  sip_rtp_port_end: 10100
+  prompts_dir: /app/prompts
+  recordings_dir: /data/recordings
+  log_dir: /data/logs
+  retention:
+    recordings_days: 30
+    call_log_days: 30
+  recording:
+    notice: true
+    voicemail: true
+  alerts:
+    smtp_host: ""
+    smtp_port: 587
+    smtp_user: ""
+    smtp_from: ""
+    # the lab console receives missed-call / voicemail alerts here
+    webhook_url: "http://127.0.0.1:8091/hook"
+    default_emails: []
+
+trunk:
+  auth: ip
+  sbc_hosts: [__LAB_IP__]
+  sbc_port: 5062
+  media_cidrs: []
+  number_format: "{n}"
+  outbound_cli: "1204567891"
+  register:
+    username: ""
+  max_channels: 12
+
+defaults:
+  languages: [en, hi]
+  ring_seconds: 20
+  queue_timeout: 30
+  after_hours: voicemail
+  voicemail_max_seconds: 15
+  hours:
+    - mon-sun 00:00-24:00
+  holidays: []
+  menu:
+    "1": staff
+    "2": info:timings
+    "3": info:directions
+    "9": voicemail
+    "0": staff
+  menu_tries: 2
+  default_action: staff
+  alerts:
+    email: []
+    on: [missed, voicemail]
+
+clinics:
+  # Five test clinics, as in the LiveKit architecture doc (Phase 1).
+  # Each DID lands on its own greeting; each clinic's staff number is
+  # answered by the lab Asterisk (or rings the 'staff' softphone).
+  - id: clinic1
+    name: Sunrise Clinic
+    did: "1204567891"
+    staff:
+      - {name: Sunrise Clinic desk, mobile: "9876543211"}
+    alerts:
+      email: []
+  - id: clinic2
+    name: Lotus Clinic
+    did: "1204567892"
+    staff:
+      - {name: Lotus Clinic desk, mobile: "9876543212"}
+    alerts:
+      email: []
+  - id: clinic3
+    name: Greenfield Clinic
+    did: "1204567893"
+    staff:
+      - {name: Greenfield Clinic desk, mobile: "9876543213"}
+    alerts:
+      email: []
+  - id: clinic4
+    name: Riverside Clinic
+    did: "1204567894"
+    staff:
+      - {name: Riverside Clinic desk, mobile: "9876543214"}
+    alerts:
+      email: []
+  - id: clinic5
+    name: Hilltop Clinic
+    did: "1204567895"
+    staff:
+      - {name: Hilltop Clinic desk, mobile: "9876543215"}
+    alerts:
+      email: []

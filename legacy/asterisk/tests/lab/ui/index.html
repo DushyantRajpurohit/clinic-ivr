@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Clinic IVR · Live demo</title>
+<meta name="description" content="Call a clinic from one phone, follow the call through the IVR, and answer it on the receptionist's phone. Lab demo of the clinic phone system.">
+<meta name="theme-color" content="#f5f5f7">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d1d1f'/%3E%3Crect x='12' y='6' width='8' height='20' rx='4' fill='%23f5f5f7'/%3E%3C/svg%3E">
+<link rel="preload" href="/fonts/inter-100_900-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the demo</a>
+
+<header class="bar">
+  <div class="bar-in">
+    <p class="wordmark"><span class="glyph" aria-hidden="true"></span>Clinic IVR <span class="muted">Live demo</span></p>
+    <ul class="status" id="status" aria-label="System status">
+      <li data-k="ivr">IVR</li><li data-k="webpatient">Patient</li><li data-k="webstaff">Receptionist</li>
+    </ul>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="hero-title">
+    <h1 id="hero-title">Call a clinic.<br>Watch it answer.</h1>
+    <div class="hero-side">
+      <p>This is the real clinic phone system, running on a lab line. Ring a clinic from the
+        patient's phone, follow the call down the line, then pick it up as the receptionist.</p>
+      <div class="hero-actions">
+        <button class="pill" id="selftest" type="button">
+          <span class="pill-icon" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M3 1.5v9l7.5-4.5z"/></svg></span>
+          <span class="pill-label">Play a test call</span>
+        </button>
+        <p class="small" id="selftest-note">No microphone needed. It calls Sector 14, picks English and asks for staff while you listen.</p>
+      </div>
+      <p class="small">Calling yourself? Use headphones: both phones share your microphone.</p>
+    </div>
+  </section>
+
+  <section class="stage" aria-label="Live demo">
+    <!-- Patient's phone -->
+    <article class="device" id="phone-patient" data-view="idle" aria-labelledby="pp-title">
+      <p class="device-label" id="pp-title">Patient's phone</p>
+      <div class="frame">
+        <div class="screen">
+          <div class="sbar" aria-hidden="true"><span data-clock></span><span class="sbar-r"><i class="sig"></i><i class="bat"></i></span></div>
+
+          <div class="view view-idle">
+            <h2 class="large-title">Clinics</h2>
+            <ul class="rows" id="quick-dial" aria-label="Clinics to call"></ul>
+            <label class="caller-as">
+              <span>Calling as</span>
+              <input id="caller-number" inputmode="numeric" maxlength="11" value="98765 00001" aria-describedby="caller-hint">
+            </label>
+            <p class="hint-line" id="caller-hint">The number the clinic sees in its call log.</p>
+            <p class="reg-note" data-reg-note>Connecting to the line…</p>
+          </div>
+
+          <div class="view view-call">
+            <div class="call-head">
+              <p class="call-name" data-name></p>
+              <p class="call-status num" data-status></p>
+            </div>
+            <div class="keypad" data-keypad></div>
+            <p class="flash" data-flash aria-live="polite"></p>
+            <div class="call-actions">
+              <button class="round ghost" data-mute type="button" aria-pressed="false"><span>Mute</span></button>
+              <button class="round end" data-hangup type="button" aria-label="End call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.6 14.6c-.5-.5-.5-1.3 0-1.8 4.6-4 12.2-4 16.8 0 .5.5.5 1.3 0 1.8l-1.6 1.5c-.4.4-1.1.5-1.6.1l-2-1.5a1.2 1.2 0 0 1-.5-1.1l.2-1.4a10.6 10.6 0 0 0-5.8 0l.2 1.4c.1.4-.1.9-.5 1.1l-2 1.5c-.5.4-1.2.3-1.6-.1z"/></svg></button>
+              <span class="round spacer" aria-hidden="true"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <audio data-audio autoplay></audio>
+    </article>
+
+    <!-- The line between them -->
+    <section class="line" aria-labelledby="line-title">
+      <h2 class="visually-hidden" id="line-title">Call journey</h2>
+      <div class="capsule" id="capsule" data-open="false" aria-live="polite">
+        <p class="capsule-idle">No call in progress</p>
+        <div class="capsule-card">
+          <p class="cap-clinic" data-cap="clinic"></p>
+          <dl class="cap-meta">
+            <div><dt>Caller</dt><dd class="num" data-cap="caller"></dd></div>
+            <div><dt>Language</dt><dd data-cap="language"></dd></div>
+            <div><dt>Time</dt><dd class="num" data-cap="time"></dd></div>
+          </dl>
+        </div>
+      </div>
+      <ol class="track" id="track">
+        <li data-node="dial"><b>Patient dials</b><span>The clinic's own number</span></li>
+        <li data-node="trunk"><b>Jio line</b><span>Delivers the call to our server</span></li>
+        <li data-node="language"><b>Language</b><span>Hindi or English</span></li>
+        <li data-node="welcome"><b>Welcome</b><span>And the recording notice</span></li>
+        <li data-node="menu"><b>Menu</b><span>Staff, timings, directions, message</span></li>
+        <li data-node="ringing"><b>Staff phones ring</b><span data-legs>Showing the clinic's number</span></li>
+        <li data-node="outcome"><b data-outcome>Answered or voicemail</b><span data-outcome-sub>Recorded and logged</span></li>
+      </ol>
+    </section>
+
+    <!-- Receptionist's phone -->
+    <article class="device" id="phone-staff" data-view="idle" aria-labelledby="sp-title">
+      <p class="device-label" id="sp-title">Receptionist's phone <span class="muted">Sector 14</span></p>
+      <div class="frame">
+        <div class="screen dark-idle">
+          <div class="sbar" aria-hidden="true"><span data-clock></span><span class="sbar-r"><i class="sig"></i><i class="bat"></i></span></div>
+
+          <div class="view view-idle lock">
+            <p class="lock-date" data-date></p>
+            <p class="lock-time num" data-bigclock></p>
+            <div class="note">
+              <span class="note-icon" aria-hidden="true"></span>
+              <div><b>Clinic IVR</b><p>Sector 14 calls ring here. A bot desk answers after 10 seconds if you don't.</p></div>
+            </div>
+            <p class="reg-note light" data-reg-note>Connecting to the line…</p>
+          </div>
+
+          <div class="view view-incoming">
+            <div class="call-head">
+              <p class="call-name num" data-name></p>
+              <p class="call-status">Sector 14 Clinic line</p>
+            </div>
+            <p class="incoming-hint">The patient's number stays private. You'll hear it before you accept.</p>
+            <div class="incoming-actions">
+              <div><button class="round end big" data-decline type="button" aria-label="Decline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.6 14.6c-.5-.5-.5-1.3 0-1.8 4.6-4 12.2-4 16.8 0 .5.5.5 1.3 0 1.8l-1.6 1.5c-.4.4-1.1.5-1.6.1l-2-1.5a1.2 1.2 0 0 1-.5-1.1l.2-1.4a10.6 10.6 0 0 0-5.8 0l.2 1.4c.1.4-.1.9-.5 1.1l-2 1.5c-.5.4-1.2.3-1.6-.1z"/></svg></button><span>Decline</span></div>
+              <div><button class="round accept big" data-answer type="button" aria-label="Accept"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z"/></svg></button><span>Accept</span></div>
+            </div>
+          </div>
+
+          <div class="view view-call">
+            <div class="call-head">
+              <p class="call-name num" data-name></p>
+              <p class="call-status num" data-status></p>
+            </div>
+            <div class="keypad" data-keypad></div>
+            <p class="flash" data-flash aria-live="polite"></p>
+            <div class="call-actions">
+              <button class="round ghost" data-mute type="button" aria-pressed="false"><span>Mute</span></button>
+              <button class="round end" data-hangup type="button" aria-label="End call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.6 14.6c-.5-.5-.5-1.3 0-1.8 4.6-4 12.2-4 16.8 0 .5.5.5 1.3 0 1.8l-1.6 1.5c-.4.4-1.1.5-1.6.1l-2-1.5a1.2 1.2 0 0 1-.5-1.1l.2-1.4a10.6 10.6 0 0 0-5.8 0l.2 1.4c.1.4-.1.9-.5 1.1l-2 1.5c-.5.4-1.2.3-1.6-.1z"/></svg></button>
+              <span class="round spacer" aria-hidden="true"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <audio data-audio autoplay></audio>
+    </article>
+  </section>
+
+  <section class="record" aria-labelledby="record-title">
+    <div class="record-head">
+      <h2 id="record-title">Every call, on record.</h2>
+      <div class="segmented" role="tablist" aria-label="Record views" id="tabs">
+        <span class="seg-thumb" aria-hidden="true"></span>
+        <button role="tab" id="tab-calls" aria-controls="pane-calls" aria-selected="true" data-tab="calls">Calls</button>
+        <button role="tab" id="tab-alerts" aria-controls="pane-alerts" aria-selected="false" tabindex="-1" data-tab="alerts">Alerts <span class="count" id="alert-count"></span></button>
+        <button role="tab" id="tab-clinics" aria-controls="pane-clinics" aria-selected="false" tabindex="-1" data-tab="clinics">Clinics</button>
+        <button role="tab" id="tab-how" aria-controls="pane-how" aria-selected="false" tabindex="-1" data-tab="how">How it works</button>
+      </div>
+    </div>
+
+    <div class="pane" role="tabpanel" id="pane-calls" aria-labelledby="tab-calls"><div id="calls" class="card"></div></div>
+    <div class="pane" role="tabpanel" id="pane-alerts" aria-labelledby="tab-alerts" hidden><div id="alerts" class="notes"></div></div>
+    <div class="pane" role="tabpanel" id="pane-clinics" aria-labelledby="tab-clinics" hidden><div id="clinics" class="clinic-grid"></div></div>
+    <div class="pane" role="tabpanel" id="pane-how" aria-labelledby="tab-how" hidden>
+      <ol class="how">
+        <li><h3>The patient dials the clinic's own number</h3><p>Jio carries the call to our server and tells it which number was dialled, so it knows which clinic to answer as.</p></li>
+        <li><h3>The IVR answers for that clinic</h3><p>Hindi or English, a welcome, and a recording notice nobody can skip. Then it checks the opening hours and holidays.</p></li>
+        <li><h3>The caller chooses</h3><p>Talk to staff, timings, directions or a message. Callers who press nothing are put through to staff anyway.</p></li>
+        <li><h3>Staff phones ring</h3><p>All at once or one by one, showing the clinic's number. Staff press 1 to accept, so a switched-off phone's voicemail can never take the patient.</p></li>
+        <li><h3>Talk, or leave a message</h3><p>The conversation is recorded under the clinic. If nobody answers, or the clinic is closed, the patient leaves a voicemail.</p></li>
+        <li><h3>Nothing slips through</h3><p>Every missed call and voicemail alerts the clinic, and every call is logged with the patient's real number for a call back.</p></li>
+      </ol>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <p>Lab demo. The "Jio line" here is a second Asterisk on this computer, and no real numbers are dialled. On the clinic server only the line changes.</p>
+</footer>
+
+<script src="vendor/jssip.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

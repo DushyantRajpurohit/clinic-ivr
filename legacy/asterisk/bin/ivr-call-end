@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Asterisk hangup hook: one JSON line per call, plus missed-call / voicemail alerts.
+
+Called from [sub-call-end] in extensions.conf (backgrounded, as the asterisk user):
+
+    ivr-call-end UNIQUEID CLINIC CALLER DID START STAGE ANSWERED_BY VMSTATUS VMFILE RECFILE
+
+Writes  <log_dir>/calls-YYYY-MM.jsonl   (one object per call; Phase 1b imports these)
+        <log_dir>/alerts.log            (what was sent, and any delivery errors)
+
+Config: $IVR_CONFIG_DIR/clinics.json (generated) and secrets.env, default /etc/clinic-ivr.
+Standard library only. Never raises: a broken alert must not affect calls.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import fcntl
+import hashlib
+import hmac
+import json
+import os
+import smtplib
+import sys
+import time
+import urllib.request
+from email.message import EmailMessage
+from pathlib import Path
+
+CONFIG_DIR = Path(os.environ.get("IVR_CONFIG_DIR", "/etc/clinic-ivr"))
+FIELDS = ["uniqueid", "clinic", "caller", "did", "start", "stage", "answered_by",
+          "vmstatus", "vmfile", "recfile"]
+MAX_ATTACH = 10 * 1024 * 1024
+
+
+def load_secrets() -> dict:
+    path = CONFIG_DIR / "secrets.env"
+    out = {}
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                out[k.strip()] = v.strip().strip("'\"")
+    except OSError:
+        pass
+    return out
+
+
+def find_voicemail(cfg: dict, clinic: str, vmfile: str, start: float) -> str:
+    """Path of the message this call left, or ''."""
+    inbox = Path(cfg["voicemail_dir"]) / clinic / "INBOX"
+    if vmfile:
+        wav = Path(vmfile + ".wav")
+        # Only ever attach files from this clinic's own mailbox.
+        if wav.parent == inbox and wav.exists():
+            return str(wav)
+    # Fallback (VM_MESSAGEFILE unset or unexpected): newest message since the call began.
+    try:
+        candidates = [p for p in inbox.glob("msg*.wav") if p.stat().st_mtime >= start - 1]
+    except OSError:
+        return ""
+    return str(max(candidates, key=lambda p: p.stat().st_mtime)) if candidates else ""
+
+
+def classify(rec: dict) -> str:
+    if rec["answered_by"]:
+        return "answered"
+    if rec["voicemail_file"]:
+        return "voicemail"
+    if rec["clinic"] == "unknown":
+        return "unknown_number"
+    return "missed"
+
+
+def write_log(cfg: dict, rec: dict, log_dir: Path) -> None:
+    log_dir.mkdir(parents=True, exist_ok=True)
+    month = dt.datetime.fromtimestamp(rec["start_epoch"] or time.time()).strftime("%Y-%m")
+    with open(log_dir / f"calls-{month}.jsonl", "a", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def log_alert(log_dir: Path, msg: str) -> None:
+    try:
+        with open(log_dir / "alerts.log", "a", encoding="utf-8") as fh:
+            fh.write(f"{dt.datetime.now().isoformat(timespec='seconds')} {msg}\n")
+    except OSError:
+        pass
+
+
+def describe(rec: dict) -> tuple[str, str]:
+    reasons = {
+        "language": "hung up at the language menu",
+        "routing": "hung up before the menu",
+        "hours": "hung up during the welcome message",
+        "menu": "hung up at the menu without choosing",
+        "info": "hung up while listening to information",
+        "queue": "hung up while waiting for staff",
+        "all_busy": "nobody answered, hung up without leaving a message",
+        "voicemail": "hung up without leaving a message",
+        "closed": "called outside opening hours, no message left",
+    }
+    caller = rec["caller"] or "withheld number"
+    when = dt.datetime.fromtimestamp(rec["start_epoch"]).strftime("%d %b %Y, %I:%M %p") \
+        if rec["start_epoch"] else "unknown time"
+    if rec["outcome"] == "voicemail":
+        subject = f"Voicemail from {caller} - {rec['clinic_name']}"
+        body = f"{caller} left a voicemail for {rec['clinic_name']} at {when}.\nThe message is attached."
+    else:
+        subject = f"Missed call from {caller} - {rec['clinic_name']}"
+        body = (f"{caller} called {rec['clinic_name']} at {when} and was not connected to anyone.\n"
+                f"What happened: {reasons.get(rec['stage'], rec['stage'])}.\n"
+                f"Time on the line: {rec['duration_s']} seconds.")
+    body += f"\n\nPlease call back on {caller}.\n\nCall ID: {rec['uniqueid']}" if rec["caller"] else \
+        f"\n\nThe caller withheld their number.\n\nCall ID: {rec['uniqueid']}"
+    return subject, body
+
+
+def send_email(cfg: dict, secrets: dict, to: list[str], subject: str, body: str, attach: str) -> None:
+    alerts = cfg["alerts"]
+    msg = EmailMessage()
+    msg["From"] = alerts["smtp_from"] or alerts["smtp_user"]
+    msg["To"] = ", ".join(to)
+    msg["Subject"] = subject
+    msg.set_content(body)
+    if attach and os.path.getsize(attach) <= MAX_ATTACH:
+        with open(attach, "rb") as fh:
+            msg.add_attachment(fh.read(), maintype="audio", subtype="wav", filename=os.path.basename(attach))
+    with smtplib.SMTP(alerts["smtp_host"], int(alerts["smtp_port"]), timeout=20) as smtp:
+        smtp.starttls()
+        if alerts["smtp_user"]:
+            smtp.login(alerts["smtp_user"], secrets.get("SMTP_PASSWORD", ""))
+        smtp.send_message(msg)
+
+
+def send_webhook(url: str, secret: str, rec: dict) -> None:
+    payload = json.dumps({"event": rec["outcome"], "call": rec}, ensure_ascii=False).encode()
+    req = urllib.request.Request(url, data=payload, method="POST",
+                                 headers={"Content-Type": "application/json"})
+    if secret:
+        req.add_header("X-IVR-Signature", "sha256=" + hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest())
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        resp.read()
+
+
+def main(argv: list[str]) -> int:
+    args = dict(zip(FIELDS, (argv + [""] * len(FIELDS))[:len(FIELDS)]))
+    try:
+        cfg = json.loads((CONFIG_DIR / "clinics.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"ivr-call-end: cannot read config: {exc}", file=sys.stderr)
+        return 1
+    log_dir = Path(cfg["log_dir"])
+    now = time.time()
+    try:
+        start = float(args["start"])
+    except ValueError:
+        start = 0.0
+    clinic = args["clinic"] or "unknown"
+    info = cfg["clinics"].get(clinic, {})
+    rec = {
+        "uniqueid": args["uniqueid"],
+        "clinic": clinic,
+        "clinic_name": info.get("name", "Common line" if clinic == "common" else "Unknown number"),
+        "did": args["did"],
+        "caller": args["caller"],
+        "start_epoch": int(start),
+        "start": dt.datetime.fromtimestamp(start).astimezone().isoformat() if start else None,
+        "end": dt.datetime.fromtimestamp(now).astimezone().isoformat(),
+        "duration_s": int(now - start) if start else None,
+        "stage": args["stage"],
+        "answered_by": args["answered_by"],
+        "answered_by_name": info.get("staff", {}).get(args["answered_by"], ""),
+        "voicemail_file": find_voicemail(cfg, clinic, args["vmfile"], start) if clinic in cfg["clinics"] else "",
+        "recording_file": args["recfile"] if args["recfile"] and os.path.exists(args["recfile"]) else "",
+    }
+    rec["outcome"] = classify(rec)
+    try:
+        write_log(cfg, rec, log_dir)
+    except OSError as exc:
+        print(f"ivr-call-end: cannot write call log: {exc}", file=sys.stderr)
+
+    if rec["outcome"] not in ("missed", "voicemail"):
+        return 0
+    on = info.get("alert_on", ["missed", "voicemail"])
+    if rec["outcome"] not in on:
+        return 0
+    emails = info.get("alert_emails") or (cfg["alerts"].get("default_emails") if not info else [])
+    secrets = load_secrets()
+    subject, body = describe(rec)
+    if emails and cfg["alerts"].get("smtp_host"):
+        try:
+            send_email(cfg, secrets, emails, subject, body, rec["voicemail_file"])
+            log_alert(log_dir, f"email sent {rec['uniqueid']} {rec['outcome']} -> {','.join(emails)}")
+        except Exception as exc:  # noqa: BLE001 - log every delivery failure, never crash
+            log_alert(log_dir, f"email FAILED {rec['uniqueid']}: {exc!r}")
+    else:
+        log_alert(log_dir, f"email skipped {rec['uniqueid']} {rec['outcome']} (no recipients or no SMTP host)")
+    if cfg["alerts"].get("webhook_url"):
+        try:
+            send_webhook(cfg["alerts"]["webhook_url"], secrets.get("WEBHOOK_SECRET", ""), rec)
+            log_alert(log_dir, f"webhook sent {rec['uniqueid']} {rec['outcome']}")
+        except Exception as exc:  # noqa: BLE001
+            log_alert(log_dir, f"webhook FAILED {rec['uniqueid']}: {exc!r}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

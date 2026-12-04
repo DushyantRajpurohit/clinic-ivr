@@ -1,0 +1,26 @@
+build/
+__pycache__/
+.pytest_cache/
+# Real config holds staff mobile numbers. Remove this line if the repo is private
+# and you want the config versioned (recommended once access is controlled).
+config/clinics.yaml
+.env
+secrets.env
+data/
+
+# lab QA tooling and screenshots
+tests/lab/qa/
+legacy/asterisk/tests/lab/qa/
+
+# lab secrets: demo password, TURN credentials
+tests/lab/lab.env
+legacy/asterisk/tests/lab/lab.env
+
+# local SIP lab: generated configs, prompt audio, recordings and call logs
+lab/build/
+lab/prompts/
+lab/data/
+lab/clinics.lab.yaml
+lab/asterisk/pjsip.conf
+lab/asterisk/sounds/
+lab/.env

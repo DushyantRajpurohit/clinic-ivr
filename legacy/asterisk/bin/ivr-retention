@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Delete call recordings, voicemail and call logs older than the retention period.
+
+    ivr-retention [--dry-run]
+
+Runs daily from ivr-retention.timer. Periods come from clinics.json (site.retention
+in clinics.yaml, with per-clinic overrides for recordings_days / voicemail_days).
+Every deletion run is summarised in <log_dir>/retention.log for your DPDP records.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+CONFIG_DIR = Path(os.environ.get("IVR_CONFIG_DIR", "/etc/clinic-ivr"))
+MONTH_RE = re.compile(r"^calls-(\d{4})-(\d{2})\.jsonl$")
+
+
+def purge_files(root: Path, pattern: str, max_age_days: int, dry: bool) -> int:
+    if not root.is_dir():
+        return 0
+    cutoff = time.time() - max_age_days * 86400
+    removed = 0
+    for path in root.rglob(pattern):
+        try:
+            if path.is_file() and path.stat().st_mtime < cutoff:
+                if not dry:
+                    path.unlink()
+                removed += 1
+        except OSError:
+            continue
+    if not dry:
+        # Remove the now-empty YYYY/MM/DD folders, deepest first.
+        for d in sorted((p for p in root.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+            try:
+                d.rmdir()
+            except OSError:
+                pass
+    return removed
+
+
+def purge_call_logs(log_dir: Path, max_age_days: int, dry: bool) -> int:
+    """Call logs are one file per month; drop a month once all of it is past retention."""
+    cutoff = dt.date.today() - dt.timedelta(days=max_age_days)
+    removed = 0
+    for path in log_dir.glob("calls-*.jsonl"):
+        m = MONTH_RE.match(path.name)
+        if not m:
+            continue
+        year, month = int(m[1]), int(m[2])
+        month_end = dt.date(year + (month == 12), month % 12 + 1, 1) - dt.timedelta(days=1)
+        if month_end < cutoff:
+            if not dry:
+                path.unlink()
+            removed += 1
+    return removed
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--dry-run", action="store_true", help="report what would be deleted, delete nothing")
+    args = ap.parse_args(argv)
+    cfg = json.loads((CONFIG_DIR / "clinics.json").read_text(encoding="utf-8"))
+    ret = cfg["retention"]
+    log_dir = Path(cfg["log_dir"])
+    summary = []
+    for cid, clinic in cfg["clinics"].items():
+        rec_days = clinic["retention"].get("recordings_days", ret["recordings_days"])
+        vm_days = clinic["retention"].get("voicemail_days", ret["voicemail_days"])
+        n_rec = purge_files(Path(cfg["recordings_dir"]) / cid, "*.wav", rec_days, args.dry_run)
+        vm_root = Path(cfg["voicemail_dir"]) / cid
+        n_vm = purge_files(vm_root, "msg*.wav", vm_days, args.dry_run)
+        purge_files(vm_root, "msg*.txt", vm_days, args.dry_run)
+        summary.append(f"{cid}: {n_rec} recordings (>{rec_days}d), {n_vm} voicemails (>{vm_days}d)")
+    n_logs = purge_call_logs(log_dir, ret["call_log_days"], args.dry_run)
+    summary.append(f"call logs: {n_logs} monthly files (>{ret['call_log_days']}d)")
+    line = f"{dt.datetime.now().isoformat(timespec='seconds')} {'DRY RUN ' if args.dry_run else ''}" \
+           f"deleted: " + "; ".join(summary)
+    print(line)
+    if not args.dry_run:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        with open(log_dir / "retention.log", "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

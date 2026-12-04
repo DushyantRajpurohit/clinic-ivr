@@ -1,0 +1,3 @@
+# Scripts run on Linux: never check them out with CRLF line endings.
+* text=auto eol=lf
+*.wav binary

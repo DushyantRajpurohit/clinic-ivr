@@ -1,0 +1,195 @@
+# clinic-ivr site configuration (LiveKit architecture).
+#
+# Copy to config/clinics.yaml, fill in the real values, then run:
+#   python generator/render.py config/clinics.yaml
+#   sudo scripts/deploy.sh config/clinics.yaml
+#
+# Everything the LiveKit server, SIP service and IVR agent need is generated
+# from this one file. Do not edit the generated files in build/.
+#
+# Phone numbers can be written any way (+91 120 456 7890, 01204567890,
+# 1204567890). They are normalised to the 10-digit Indian national number
+# internally; trunk-facing values use number_format below.
+#
+# Secrets never go in this file. They live in .env next to
+# docker-compose.yml: LIVEKIT_API_KEY, LIVEKIT_API_SECRET, JIO_SIP_PASSWORD,
+# SMTP_PASSWORD, WEBHOOK_SECRET.
+
+site:
+  timezone: Asia/Kolkata
+
+  # Address of this server on the voice network. LiveKit advertises it for
+  # WebRTC media, and the SIP service uses it in SDP, so callers get audio.
+  server_ip: 10.10.20.5
+
+  # SSH and admin access.
+  admin_cidrs: [10.10.30.0/24]
+
+  # Networks allowed to reach the LiveKit API / WebRTC ports. In production
+  # that is the voice network plus the admin network; in the lab it can be
+  # your laptop. The firewall generated from this file enforces it.
+  client_cidrs: [10.10.30.0/24]
+
+  # Ports. Change them in one place; the generator, firewall and compose
+  # environment stay in sync.
+  api_port: 7880
+  rtc_tcp_port: 7881
+  rtc_port_start: 50000
+  rtc_port_end: 60000
+  sip_port: 5060
+  sip_rtp_port_start: 10000
+  sip_rtp_port_end: 20000
+
+  # Paths inside the containers. docker-compose.yml mounts host folders here.
+  prompts_dir: /app/prompts
+  recordings_dir: /data/recordings
+  log_dir: /data/logs
+
+  retention:
+    recordings_days: 90       # voicemail recordings
+    call_log_days: 365        # per-call JSON lines
+
+  recording:
+    # Play the DPDP recording notice before the menu. Keep true in production.
+    notice: true
+    # Record the caller while they leave a voicemail.
+    voicemail: true
+
+  alerts:
+    smtp_host: smtp.example.com
+    smtp_port: 587
+    smtp_user: ivr-alerts@example.com
+    smtp_from: "Clinic IVR <ivr-alerts@example.com>"
+    # Optional: POST a JSON event for every missed call / voicemail.
+    webhook_url: ""
+    # Who gets alerts for calls that never reached a clinic (common line,
+    # unknown number).
+    default_emails: [admin@example.com]
+
+trunk:
+  # Jio SIP trunk.
+  #   auth: ip        Jio whitelists this server's IP (most common).
+  #   auth: register  we register with a username; put JIO_SIP_PASSWORD in .env.
+  auth: ip
+
+  # Jio SBC signalling addresses, primary first. Calls are accepted only from
+  # these addresses.
+  sbc_hosts: [49.44.0.10, 49.44.0.11]
+  sbc_port: 5060
+
+  # Optional: Jio media (RTP) source networks, if they give them to you.
+  # Leave empty to accept RTP from anything on the voice interface.
+  media_cidrs: []
+
+  # How a 10-digit Indian number is written towards Jio. {n} = 10 digits.
+  number_format: "+91{n}"
+
+  # Optional fixed caller ID for outbound legs. Leave empty to let Jio use the
+  # number the patient dialled (the clinic's own number).
+  outbound_cli: ""
+
+  # Only used when auth: register.
+  register:
+    username: ""
+
+  # Jio's concurrent-call allowance, for sizing/documentation only. Jio enforces it.
+  max_channels: 30
+
+# Defaults every clinic inherits unless it overrides them.
+defaults:
+  # Language menu order: key 1 = first language, key 2 = second.
+  languages: [hi, en]
+
+  # How long one staff transfer attempt rings before trying the next person.
+  ring_seconds: 20
+
+  # After this many seconds of trying staff, go to voicemail.
+  queue_timeout: 60
+
+  after_hours: voicemail      # voicemail | message (play closed prompt, hang up)
+
+  # Voicemail recording length limit.
+  voicemail_max_seconds: 120
+
+  hours:
+    - mon-sat 09:00-20:00
+  holidays: []                # YYYY-MM-DD, closed all day
+
+  # What each key does on the clinic menu.
+  #   staff          transfer to this clinic's staff (then voicemail)
+  #   voicemail      leave a message
+  #   info:<name>    play prompt <name> (timings, directions...) then menu
+  #   clinic:<id>    send the caller to another clinic's menu
+  menu:
+    "1": staff
+    "2": info:timings
+    "3": info:directions
+    "9": voicemail
+    "0": staff
+
+  # How many times the menu plays before a caller who presses nothing (or keeps
+  # pressing wrong keys) is sent to default_action. Many patients never press
+  # anything, so keep this low.
+  menu_tries: 2
+  default_action: staff
+
+  alerts:
+    email: []
+    on: [missed, voicemail]
+
+clinics:
+  - id: sector14
+    name: Sector 14 Clinic
+    did: "+91 120 456 7890"
+    staff:
+      - {name: Reception 1, mobile: "98765 43210"}
+      - {name: Reception 2, mobile: "98765 43211"}
+    alerts:
+      email: [sector14@example.com]
+
+  - id: indirapuram
+    name: Indirapuram Clinic
+    did: "0120 456 7891"
+    staff:
+      - {name: Front desk, mobile: "98765 43212"}
+      - {name: Manager, mobile: "98765 43213"}
+    hours:
+      - mon-fri 08:30-21:00
+      - sat 09:00-18:00
+      - sun 10:00-14:00
+    alerts:
+      email: [indirapuram@example.com]
+
+  - id: noida62
+    name: Noida 62 Clinic
+    did: "01204567892"
+    staff:
+      - {name: Reception, mobile: "98765 43214"}
+    alerts:
+      email: [noida62@example.com]
+
+  - id: vaishali
+    name: Vaishali Clinic
+    did: "01204567893"
+    staff:
+      - {name: Reception, mobile: "98765 43215"}
+
+  - id: lucknow
+    # Out-of-city clinic: keeps its local number, which is call-forwarded to
+    # this Jio number. Configure the Jio number here.
+    name: Lucknow Clinic
+    did: "01204567894"
+    staff:
+      - {name: Reception, mobile: "98765 43216"}
+
+# Optional sixth number: one line for all clinics. Remove the block if unused.
+common_line:
+  did: "01204567895"
+  languages: [hi, en]
+  menu:
+    "1": clinic:sector14
+    "2": clinic:indirapuram
+    "3": clinic:noida62
+    "4": clinic:vaishali
+    "5": clinic:lucknow
+  default_action: clinic:sector14

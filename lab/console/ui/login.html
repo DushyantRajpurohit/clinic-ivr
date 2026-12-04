@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Clinic IVR · Live demo</title>
+<meta name="description" content="Private live demo of the clinic phone system. Enter the password you were sent to call a clinic and answer as its receptionist.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f5f5f7">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d1d1f'/%3E%3Crect x='12' y='6' width='8' height='20' rx='4' fill='%23f5f5f7'/%3E%3C/svg%3E">
+<link rel="preload" href="/fonts/inter-100_900-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/login.css">
+</head>
+<body data-state="ringing">
+<main class="split">
+  <section class="side" aria-labelledby="title">
+    <p class="wordmark"><span class="glyph" aria-hidden="true"></span>Clinic IVR <span class="muted">Live demo</span></p>
+
+    <!-- phones: the ringing device becomes an incoming-call banner -->
+    <div class="banner" aria-hidden="true">
+      <span class="banner-icon"></span>
+      <span class="banner-text"><b class="num">+91 120 456 7891</b><small>Sunrise Clinic line</small></span>
+      <span class="banner-accept"><svg viewBox="0 0 24 24"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z"/></svg></span>
+    </div>
+
+    <h1 id="title">The demo is ringing.<br>Pick it up.</h1>
+    <p class="lede">Enter the password you were sent. Inside, you call a clinic as a patient, hear
+      its menu in Hindi or English, and answer as the receptionist while the call moves down the line.</p>
+
+    <form class="login" method="post" action="/login" data-error="">
+      <label for="pw">Password</label>
+      <div class="field">
+        <input id="pw" name="password" type="password" autocomplete="current-password" required autofocus
+          spellcheck="false" aria-describedby="err hint">
+        <button class="reveal" type="button" aria-pressed="false" aria-controls="pw">Show</button>
+      </div>
+      <p class="err" id="err" role="alert"><!--ERR--></p>
+      <button class="answer" type="submit">
+        <span class="answer-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z"/></svg></span>
+        <span class="answer-label">Answer and open the demo</span>
+      </button>
+      <p class="hint" id="hint">No password? Ask the person who sent you this link.</p>
+    </form>
+
+    <p class="small-print">Lab demo on a test line. No real phone numbers are dialled.</p>
+  </section>
+
+  <!-- desktop: the receptionist's phone, ringing; decorative, the form carries the meaning -->
+  <section class="stage" aria-hidden="true">
+    <div class="frame">
+      <div class="screen">
+        <div class="sbar"><span data-clock>9:41</span><span class="sbar-r"><i class="sig"></i><i class="bat"></i></span></div>
+        <div class="incoming">
+          <p class="who num">+91 120 456 7891</p>
+          <p class="line">Sunrise Clinic line</p>
+          <p class="via">Clinic IVR</p>
+        </div>
+        <div class="connected">
+          <p class="who">Connected</p>
+          <p class="line num" data-timer>0:00</p>
+          <p class="via">Opening the demo</p>
+        </div>
+        <div class="actions">
+          <span class="act"><span class="round end"><svg viewBox="0 0 24 24"><path d="M3.6 14.6c-.5-.5-.5-1.3 0-1.8 4.6-4 12.2-4 16.8 0 .5.5.5 1.3 0 1.8l-1.6 1.5c-.4.4-1.1.5-1.6.1l-2-1.5a1.2 1.2 0 0 1-.5-1.1l.2-1.4a10.6 10.6 0 0 0-5.8 0l.2 1.4c.1.4-.1.9-.5 1.1l-2 1.5c-.5.4-1.2.3-1.6-.1z"/></svg></span>Decline</span>
+          <span class="act"><span class="round accept" data-accept><svg viewBox="0 0 24 24"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z"/></svg></span>Accept</span>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<script src="/login.js"></script>
+</body>
+</html>

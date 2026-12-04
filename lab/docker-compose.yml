@@ -1,0 +1,144 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "2"
+
+x-livekit-env: &livekit-env
+  LIVEKIT_API_KEY: labkey
+  LIVEKIT_API_SECRET: lab-secret-0123456789abcdef0123456789
+
+services:
+  redis:
+    image: redis:7-alpine
+    network_mode: host
+    command: ["redis-server", "--bind", "127.0.0.1", "--protected-mode", "yes", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - lab-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging: *default-logging
+
+  livekit:
+    image: livekit/livekit-server:v1.13.11
+    network_mode: host
+    command: ["--config", "/etc/livekit.yaml"]
+    environment:
+      LIVEKIT_KEYS: "labkey: lab-secret-0123456789abcdef0123456789"
+    volumes:
+      - ./build/livekit/livekit.yaml:/etc/livekit.yaml:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+
+  sip:
+    image: livekit/sip:v1.27.0
+    network_mode: host
+    environment:
+      <<: *livekit-env
+      LIVEKIT_WS_URL: "ws://127.0.0.1:7880"
+    volumes:
+      - ./build/livekit/sip.yaml:/sip/config.yaml:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+      livekit:
+        condition: service_started
+    restart: unless-stopped
+    logging: *default-logging
+
+  asterisk:
+    image: andrius/asterisk:20
+    network_mode: host
+    volumes:
+      - ./asterisk/pjsip.conf:/etc/asterisk/pjsip.conf:ro
+      - ./asterisk/extensions.conf:/etc/asterisk/extensions.conf:ro
+      - ./asterisk/rtp.conf:/etc/asterisk/rtp.conf:ro
+      - ./asterisk/http.conf:/etc/asterisk/http.conf:ro
+      - ./asterisk/sounds:/var/lib/asterisk/sounds/lab:ro
+      - ./data/lab-results:/var/spool/asterisk/lab-results
+    restart: unless-stopped
+    logging: *default-logging
+
+  bootstrap:
+    build: ../agent
+    network_mode: host
+    command: ["python", "-m", "clinic_ivr.bootstrap"]
+    environment:
+      <<: *livekit-env
+      LIVEKIT_URL: "ws://127.0.0.1:7880"
+      CLINIC_IVR_CONFIG: /app/config/clinics.json
+      CLINIC_IVR_TRUNKS: /app/config/trunks.json
+      JIO_SIP_PASSWORD: ""
+    volumes:
+      - ./build/clinic-ivr/clinics.json:/app/config/clinics.json:ro
+      - ./build/livekit/trunks.json:/app/config/trunks.json:ro
+    depends_on:
+      livekit:
+        condition: service_started
+    restart: "no"
+    logging: *default-logging
+
+  agent:
+    build: ../agent
+    network_mode: host
+    command: ["python", "-m", "clinic_ivr.agent", "start"]
+    init: true
+    environment:
+      <<: *livekit-env
+      LIVEKIT_URL: "ws://127.0.0.1:7880"
+      CLINIC_IVR_CONFIG: /app/config/clinics.json
+      CLINIC_IVR_TRUNKS: /app/config/trunks.json
+      SIP_TRANSFER_URI_TEMPLATE: "sip:{number}@${LAB_IP}:5062"
+      # live call steps for the lab console (lab/console)
+      CLINIC_IVR_LIVE_DIR: /data/live
+      SMTP_PASSWORD: ""
+      WEBHOOK_SECRET: ""
+    volumes:
+      - ./build/clinic-ivr/clinics.json:/app/config/clinics.json:ro
+      - ./prompts:/app/prompts:ro
+      - ./data/recordings:/data/recordings
+      - ./data/logs:/data/logs
+      - ./data/live:/data/live
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      sip:
+        condition: service_started
+      asterisk:
+        condition: service_started
+    restart: unless-stopped
+    stop_grace_period: 45s
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+
+  retention:
+    build: ../agent
+    network_mode: host
+    command:
+      - sh
+      - -c
+      - while true; do python -m clinic_ivr.retention; sleep 86400; done
+    environment:
+      CLINIC_IVR_CONFIG: /app/config/clinics.json
+    volumes:
+      - ./build/clinic-ivr/clinics.json:/app/config/clinics.json:ro
+      - ./data/recordings:/data/recordings
+      - ./data/logs:/data/logs
+    depends_on:
+      agent:
+        condition: service_started
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+
+volumes:
+  lab-redis-data:

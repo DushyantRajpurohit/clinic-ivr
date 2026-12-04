@@ -1,0 +1,127 @@
+; Lab-only fake carrier. setup.sh replaces __LAB_IP__ with the WSL address.
+; No auth anywhere: never expose this outside the local machine.
+
+[global]
+type=global
+user_agent=ClinicIVRLab
+
+[transport-udp]
+type=transport
+protocol=udp
+bind=0.0.0.0:5062
+external_signaling_address=__LAB_IP__
+external_media_address=__LAB_IP__
+local_net=127.0.0.0/8
+local_net=172.16.0.0/12
+local_net=192.168.0.0/16
+allow_reload=yes
+
+; ---- softphones -----------------------------------------------------------
+; Patients: 1001-1003 (one per laptop/phone). Staff: "staff".
+
+[phone-endpoint](!)
+type=endpoint
+context=from-caller
+disallow=all
+allow=ulaw,alaw
+identify_by=username
+direct_media=no
+rtp_symmetric=yes
+force_rport=yes
+rewrite_contact=yes
+media_address=__LAB_IP__
+dtmf_mode=rfc4733
+timers=no
+
+[phone-aor](!)
+type=aor
+max_contacts=2
+remove_existing=yes
+qualify_frequency=30
+
+[1001](phone-endpoint)
+aors=1001
+callerid="Patient 1001" <9000001001>
+[1001](phone-aor)
+
+[1002](phone-endpoint)
+aors=1002
+callerid="Patient 1002" <9000001002>
+[1002](phone-aor)
+
+[1003](phone-endpoint)
+aors=1003
+callerid="Patient 1003" <9000001003>
+[1003](phone-aor)
+
+; Clinic staff softphone. When registered, every clinic's staff line rings it;
+; when not, the lab auto-answers the transfer instead.
+[staff](phone-endpoint)
+aors=staff
+[staff](phone-aor)
+
+; ---- browser phones (lab console, WebRTC over ws://127.0.0.1:8088/ws) ------
+; The console at http://localhost:8090 proxies /ws here. Same no-auth rule as
+; the softphones: local lab only.
+
+[transport-ws]
+type=transport
+protocol=ws
+bind=0.0.0.0
+
+[webrtc-endpoint](!)
+type=endpoint
+transport=transport-ws
+webrtc=yes
+dtls_auto_generate_cert=yes
+disallow=all
+allow=ulaw,alaw
+dtmf_mode=rfc4733
+direct_media=no
+identify_by=username
+media_address=__LAB_IP__
+
+[webrtc-aor](!)
+type=aor
+; several people can have the console open at once
+max_contacts=20
+remove_existing=no
+
+[webpatient](webrtc-endpoint)
+context=from-caller
+aors=webpatient
+callerid="Patient" <9876500001>
+[webpatient](webrtc-aor)
+
+[webstaff](webrtc-endpoint)
+context=from-caller
+aors=webstaff
+[webstaff](webrtc-aor)
+
+; ---- LiveKit SIP ------------------------------------------------------------
+; The caller ID of whoever dials is passed through as the SIP From user, so the
+; agent's call log shows the real caller (sip.phoneNumber).
+
+[livekit]
+type=endpoint
+context=from-livekit
+disallow=all
+allow=ulaw,alaw
+aors=livekit
+direct_media=no
+rtp_symmetric=yes
+force_rport=yes
+rewrite_contact=yes
+media_address=__LAB_IP__
+dtmf_mode=rfc4733
+timers=no
+from_domain=__LAB_IP__
+
+[livekit]
+type=aor
+contact=sip:__LAB_IP__:5060
+
+[livekit-identify]
+type=identify
+endpoint=livekit
+match=__LAB_IP__/32

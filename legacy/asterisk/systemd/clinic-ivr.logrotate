@@ -1,0 +1,9 @@
+# Call logs (calls-YYYY-MM.jsonl) are monthly files removed by ivr-retention.
+/var/log/clinic-ivr/alerts.log /var/log/clinic-ivr/retention.log {
+    monthly
+    rotate 24
+    compress
+    missingok
+    notifempty
+    su asterisk asterisk
+}

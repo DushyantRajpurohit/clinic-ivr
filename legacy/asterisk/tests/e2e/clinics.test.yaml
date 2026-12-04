@@ -1,0 +1,68 @@
+# Test site for tests/e2e/run-e2e.sh. Two Asterisk instances on loopback:
+#   IVR      127.0.0.1:5060  (this config)
+#   fake Jio 127.0.0.2:5060  (tests/e2e/fakejio) - places patient calls and
+#                            plays the staff mobiles
+# __W__ and __TODAY__ are filled in by the harness.
+site:
+  timezone: Asia/Kolkata
+  sip_bind_ip: 127.0.0.1
+  voice_interface: lo
+  admin_cidrs: [127.0.0.0/8]
+  recordings_dir: __W__/ivr/spool/recordings
+  voicemail_dir: __W__/ivr/spool/voicemail/clinics
+  log_dir: __W__/ivr/log/clinic-ivr
+  call_end_hook: __W__/bin/ivr-call-end
+  alerts:
+    default_emails: [admin@example.test]
+    webhook_url: http://127.0.0.1:8099/ivr
+
+trunk:
+  auth: ip
+  sbc_hosts: [127.0.0.2]
+  did_source: ruri
+  dial_format: "+91{n}"
+  cli_format: "+91{n}"
+
+defaults:
+  languages: [hi, en]
+  hours: ["daily 00:00-24:00"]
+  ring_seconds: 6
+  queue_timeout: 14
+  menu: {"1": queue, "2": info:timings, "9": voicemail}
+  alerts: {email: [clinic@example.test]}
+
+clinics:
+  - id: alpha            # staff answers and presses 1 (while the caller's number is read out)
+    name: Alpha Clinic
+    did: "01204567890"
+    announce_caller_number: true
+    staff: [{name: Alpha desk, mobile: "9000000001"}]
+  - id: beta             # staff never answers -> voicemail
+    name: Beta Clinic
+    did: "01204567891"
+    languages: [en]
+    staff: [{name: Beta desk, mobile: "9000000002"}]
+  - id: gamma            # holiday today -> closed -> voicemail
+    name: Gamma Clinic
+    did: "01204567892"
+    holidays: [__TODAY__]
+    staff: [{name: Gamma desk, mobile: "9000000003"}]
+  - id: delta            # first mobile "answers" but never presses 1, second does
+    name: Delta Clinic
+    did: "01204567893"
+    ring_strategy: linear
+    queue_timeout: 45
+    staff:
+      - {name: Voicemail phone, mobile: "9000000004"}
+      - {name: Delta desk, mobile: "9000000005"}
+
+  - id: epsilon          # staff answers then hangs up during "press 1" -> patient must not be cut off
+    name: Epsilon Clinic
+    did: "01204567894"
+    languages: [en]
+    queue_timeout: 20
+    staff: [{name: Declines, mobile: "9000000006"}]
+
+common_line:
+  did: "01204567899"
+  menu: {"1": clinic:alpha, "2": clinic:beta}

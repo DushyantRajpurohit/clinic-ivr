@@ -1,0 +1,8 @@
+[Unit]
+Description=clinic-ivr: delete recordings, voicemail and call logs past retention
+
+[Service]
+Type=oneshot
+User=asterisk
+Group=asterisk
+ExecStart=/usr/local/bin/ivr-retention

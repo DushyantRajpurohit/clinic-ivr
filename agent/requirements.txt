@@ -1,0 +1,3 @@
+livekit-agents==1.9.1
+livekit==1.2.1
+livekit-api==2.0.1

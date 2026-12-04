@@ -1,0 +1,57 @@
+# Hands-on lab: call the IVR from a softphone. See tests/lab/README.md.
+# __W__ / __TODAY__ are filled in by run-lab.sh.
+site:
+  timezone: Asia/Kolkata
+  sip_bind_ip: 127.0.0.1
+  voice_interface: lo
+  admin_cidrs: [127.0.0.0/8]
+  recordings_dir: __W__/ivr/spool/recordings
+  voicemail_dir: __W__/ivr/spool/voicemail/clinics
+  log_dir: __W__/ivr/log/clinic-ivr
+  call_end_hook: __W__/bin/ivr-call-end
+  alerts:
+    # Missed-call / voicemail alerts go to the demo console instead of email.
+    webhook_url: http://127.0.0.1:8081/hook   # demo server's internal port, never tunnelled
+    default_emails: []
+
+trunk:
+  auth: ip
+  sbc_hosts: [127.0.0.2]
+
+defaults:
+  languages: [hi, en]
+  hours: ["daily 00:00-24:00"]
+  menu: {"1": queue, "2": info:timings, "3": info:directions, "9": voicemail, "0": queue}
+
+clinics:
+  # Dial 1: rings your "staff" softphone and a bot desk together (the bot
+  # answers after 10 s if you don't). Staff hear the caller's number read out.
+  - id: sector14
+    name: Sector 14 Clinic
+    did: "01204567890"
+    announce_caller_number: true
+    staff:
+      - {name: You (receptionist), mobile: "9000000001"}
+      - {name: Bot desk, mobile: "9000000002"}
+
+  # Dial 2: one phone that never answers, so you end up in voicemail.
+  - id: indirapuram
+    name: Indirapuram Clinic
+    did: "01204567891"
+    ring_seconds: 10
+    queue_timeout: 30
+    staff:
+      - {name: Nobody home, mobile: "9000000003"}
+
+  # Dial 3: closed today (holiday), so you hear the closed message.
+  - id: noida62
+    name: Noida 62 Clinic
+    did: "01204567892"
+    holidays: [__TODAY__]
+    staff:
+      - {name: Reception, mobile: "9000000004"}
+
+# Dial 0: the common line, choose a clinic.
+common_line:
+  did: "01204567899"
+  menu: {"1": clinic:sector14, "2": clinic:indirapuram, "3": clinic:noida62}
