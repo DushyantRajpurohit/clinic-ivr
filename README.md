@@ -34,6 +34,8 @@ patient -> PSTN -> Jio SBC -> SIP/RTP -> LiveKit SIP -> LiveKit room -> clinic-i
 | `scripts/convert-prompts.sh` | Turn recorded prompts (m4a/mp3/wav) into 48 kHz mono WAV. |
 | `tests/` | Generator, config, hours, DTMF and call-log tests. |
 | `docs/` | Jio checklist, server setup, operations, compliance. |
+| `docs/Clinic-IVR-Status-Report.pdf` | Progress against the architecture document and known issues (source: `status-report.md`). |
+| `docs/Clinic-IVR-Install-Guide.pdf` | Install and use guide for the lab and the clinic server, with screenshots (source: `install-guide.md`). |
 | `legacy/asterisk/` | The previous Asterisk implementation, kept as a fallback reference. |
 
 ## Quick start

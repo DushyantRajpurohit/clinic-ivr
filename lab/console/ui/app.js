@@ -365,6 +365,7 @@ async function pollState() {
     $("[data-legs]").textContent = "Transfer to the clinic's staff line";
     $("[data-outcome]").textContent = "Put through or voicemail";
     $("[data-outcome-sub]").textContent = "Logged, alerts sent";
+    $('[data-node="menu"] span').textContent = "Staff, timings, directions, message";
     return;
   }
   $('[data-cap="clinic"]').textContent = call.clinic;
