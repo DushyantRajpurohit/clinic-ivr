@@ -21,7 +21,7 @@ from .config import Config, Location, last10, load_config, split_action
 from .dtmf import DtmfInbox
 from .hours import is_open
 from .live import LiveStatus
-from .recording import find_audio_track, record_voicemail
+from .recording import find_audio_track, record_voicemail, request_audio
 
 logger = logging.getLogger("clinic-ivr")
 # Each call runs in its own process. Starting a Python process when the call
@@ -288,18 +288,26 @@ class IvrSession:
 
     async def voicemail(self, clinic: Location, *, intro: bool) -> None:
         lang = self.call.language or clinic.languages[0]
+        recording_on = self.config.recording.get("voicemail", True)
+        loop = asyncio.get_running_loop()
+        requested = loop.time()
+        if recording_on:
+            request_audio(self.participant)  # subscribe now; it can take seconds under load
         if intro:
             await self.play([f"custom/common/{lang}/vm-intro"])
             if self.hangup.is_set():
                 return
-        if not self.config.recording.get("voicemail", True):
+        if not recording_on:
             self.call.outcome = "voicemail_disabled"
             return
         self.step("voicemail")
         await self.player.beep(self.hangup)
         if self.hangup.is_set():
             return
+        beeped = loop.time()
         track = await find_audio_track(self.participant)
+        logger.info("voicemail: caller audio %s %.1f s after the request, %.1f s after the beep",
+                    "ready" if track is not None else "NOT ready", loop.time() - requested, loop.time() - beeped)
         if track is None:
             logger.warning("caller audio track not found; cannot record voicemail")
             self.call.outcome = "voicemail_no_audio"

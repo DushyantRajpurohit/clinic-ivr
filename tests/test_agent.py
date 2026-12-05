@@ -609,6 +609,38 @@ def test_record_voicemail_keeps_speech_and_drops_silence(tmp_path, monkeypatch):
         assert wav.getnframes() == 96000
 
 
+def test_voicemail_subscribes_to_caller_audio_before_the_prompt(tmp_path, monkeypatch):
+    """The first subscription can take seconds under load: start it before vm-intro plays,
+    not after the beep, or the caller's message is lost (voicemail_no_audio)."""
+    order = []
+
+    class _Pub:
+        kind = agent_mod.rtc.TrackKind.KIND_AUDIO
+        subscribed = False
+
+        def set_subscribed(self, on):
+            order.append("subscribe")
+            self.subscribed = on
+
+    async def fake_find_track(_p):
+        return object()
+
+    async def fake_record(_track, path: Path, _max_s: int, _hangup: asyncio.Event) -> float:
+        _write_wav(path, seconds=2.0)
+        return 2.0
+
+    monkeypatch.setattr(agent_mod, "find_audio_track", fake_find_track)
+    monkeypatch.setattr(agent_mod, "record_voicemail", fake_record)
+    session, config, player, _dtmf, _, _sip, _ = _make_session(tmp_path)
+    session.participant.track_publications = {"TR_audio": _Pub()}
+    player.on_play = lambda names, _barge: order.extend(names)
+
+    asyncio.run(session.voicemail(config.clinics["sector14"], intro=True))
+
+    assert order[:2] == ["subscribe", "custom/common/hi/vm-intro"]
+    assert session.call.outcome == "voicemail"
+
+
 def test_session_all_busy_falls_back_to_voicemail(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_mod, "is_open", lambda *_a: True)
 

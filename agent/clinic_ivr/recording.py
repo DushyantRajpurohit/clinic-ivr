@@ -17,12 +17,26 @@ logger = logging.getLogger("clinic-ivr.recording")
 SILENT_PEAK = 100
 
 
-async def find_audio_track(participant: rtc.RemoteParticipant, timeout: float = 5.0) -> rtc.Track | None:
-    """Subscribe to the caller's audio and return the track.
+def request_audio(participant: rtc.RemoteParticipant) -> None:
+    """Start subscribing to the caller's audio without waiting for it.
 
     The agent joins without subscribing (keys arrive as SIP DTMF events, not
-    audio), so the caller's audio is only received and decoded while a
-    voicemail is being recorded.
+    audio), so the first subscription sets up the media path from scratch. On
+    a loaded machine that took over 5 s, so a caller who left a message got
+    nothing saved. Call this when the voicemail path starts, so the
+    subscription completes while the "leave a message" prompt plays.
+    """
+    publications = getattr(participant, "track_publications", None) or {}
+    for publication in publications.values():
+        if publication.kind == rtc.TrackKind.KIND_AUDIO and not publication.subscribed:
+            publication.set_subscribed(True)
+
+
+async def find_audio_track(participant: rtc.RemoteParticipant, timeout: float = 10.0) -> rtc.Track | None:
+    """Subscribe to the caller's audio if needed and return the track.
+
+    The caller's audio is only received and decoded while a voicemail is being
+    recorded; see request_audio.
     """
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
