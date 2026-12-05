@@ -514,13 +514,17 @@ $("#calls").addEventListener("click", (e) => {
   renderCalls(b.classList.contains("next") ? "next" : "prev");
 });
 
-let lastAlertCount = -1;
+// The server returns the newest 40 alerts, so the count stops changing once there are 40:
+// track which alerts have been seen, not how many.
+let seenAlerts = null, alertSig = null;
+const alertKey = (a) => `${a.event}|${(a.call && a.call.call_id) || ""}|${(a.call && a.call.end) || ""}`;
 async function pollAlerts() {
   let alerts;
   try { alerts = await api("/api/alerts"); } catch { return; }
-  if (alerts.length === lastAlertCount) return;
-  const added = lastAlertCount >= 0 ? alerts.length - lastAlertCount : 0;
-  lastAlertCount = alerts.length;
+  const keys = alerts.map(alertKey), sig = keys.join("\n");
+  if (sig === alertSig) return;
+  const added = seenAlerts ? keys.filter((k) => !seenAlerts.has(k)).length : 0;
+  seenAlerts = new Set(keys); alertSig = sig;
   if ($("#tab-alerts").getAttribute("aria-selected") !== "true" && added > 0) {
     $("#alert-count").textContent = String((+$("#alert-count").textContent || 0) + added);
     moveThumb();
