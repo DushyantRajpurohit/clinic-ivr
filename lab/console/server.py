@@ -134,18 +134,26 @@ def agent_up() -> bool:
 
 # ---------------------------------------------------------------- API data
 
-_state_cache = {"t": 0.0, "value": None}
-_state_lock = threading.Lock()
+# Asterisk is asked through docker exec, which can take seconds on a busy machine. Doing that
+# inside each /api/state request (under a lock) made requests queue up, and the live view fell
+# further and further behind the call (27 s in the lab). A background thread now refreshes the
+# Asterisk part; each request reads the agent's step files fresh, which is quick.
+_asterisk = {"channels": [], "contacts": "", "t": 0.0}
+_asterisk_started = threading.Event()
+
+
+def _refresh_asterisk() -> None:
+    while True:
+        channels, contacts = concise(), ast("pjsip show contacts")
+        _asterisk.update(channels=channels, contacts=contacts, t=time.time())
+        time.sleep(0.5)
 
 
 def state():
-    """Shared by every open tab: rebuilt at most once a second (each build asks
-    Asterisk through docker exec, which takes a moment)."""
-    with _state_lock:
-        if _state_cache["value"] is None or time.time() - _state_cache["t"] > 1.0:
-            _state_cache["value"] = build_state()
-            _state_cache["t"] = time.time()
-        return _state_cache["value"]
+    if not _asterisk_started.is_set():
+        _asterisk_started.set()
+        threading.Thread(target=_refresh_asterisk, daemon=True).start()
+    return build_state()
 
 
 def build_state():
@@ -171,7 +179,7 @@ def build_state():
             "keys": s.get("keys", []), "step": step, "label": label,
             "seconds": int(now - s.get("started", now)), "source": "agent",
         })
-    channels = concise()
+    channels = _asterisk["channels"]
     staff_legs = []
     for ch in channels:
         # A patient after the REFER: the lab Asterisk is ringing staff, or its desk answered.
@@ -193,7 +201,7 @@ def build_state():
             staff_legs.append({"staff": "Receptionist (browser)" if m.group(1) else "Receptionist softphone",
                                "state": ch["state"]})
     calls.sort(key=lambda c: -c["seconds"])
-    regs = ast("pjsip show contacts")
+    regs = _asterisk["contacts"]
     phones = {name: re.search(rf"(?<![\w-]){name}/", regs) is not None
               for name in ("webpatient", "webstaff", "1001", "staff")}
     return {"calls": calls, "staff_legs": staff_legs, "phones": phones, "ivr": agent_up(), "time": now}
@@ -239,8 +247,7 @@ def hangup_caller(caller: str) -> int:
     chans = [ch["channel"] for ch in concise() if re.sub(r"\D", "", ch["callerid"]) == caller]
     for chan in chans:
         ast(f"channel request hangup {chan}")
-    with _state_lock:
-        _state_cache["value"] = None  # show it gone on the next poll
+    _asterisk["channels"] = concise()  # show it gone on the next poll
     return len(chans)
 
 

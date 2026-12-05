@@ -657,7 +657,13 @@ testBtn.addEventListener("click", async () => {
 reduced.addEventListener?.("change", moveThumb);
 
 loadClinics();
-pollState(); pollCalls(); pollAlerts();
-setInterval(pollState, 1000);
+// One state request at a time: on a slow machine overlapping requests queued up behind each
+// other and the live view fell further and further behind the call.
+(async function loopState() {
+  const started = Date.now();
+  try { await pollState(); } catch (e) { console.error(e); }
+  setTimeout(loopState, Math.max(600, 1000 - (Date.now() - started)));
+})();
+pollCalls(); pollAlerts();
 setInterval(pollCalls, 2500);
 setInterval(pollAlerts, 2500);
