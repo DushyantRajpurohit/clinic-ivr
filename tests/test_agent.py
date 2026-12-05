@@ -218,6 +218,7 @@ from clinic_ivr.calllog import describe, write_call  # noqa: E402
 from clinic_ivr.config import HoursRule, last10, load_config, split_action  # noqa: E402
 from clinic_ivr.dtmf import DtmfInbox  # noqa: E402
 from clinic_ivr.hours import is_open  # noqa: E402
+import clinic_ivr.recording as recording_mod  # noqa: E402
 from clinic_ivr.retention import run_once as retention_run_once  # noqa: E402
 
 EXAMPLE = yaml.safe_load((ROOT / "config" / "clinics.example.yaml").read_text(encoding="utf-8"))
@@ -328,6 +329,28 @@ def test_call_log_writes_month_file(tmp_path):
     subject, body = describe(record)
     assert "Voicemail from" in subject
     assert "left a voicemail" in body
+
+
+def test_call_log_survives_concurrent_writer_processes(tmp_path):
+    """Every call runs in its own agent process; simultaneous hang-ups must not tear or lose lines."""
+    import subprocess
+
+    import pytest
+    pytest.importorskip("fcntl")  # the cross-process lock is POSIX-only; the server is Linux
+    child = (
+        "import sys\nfrom pathlib import Path\nsys.path.insert(0, sys.argv[1])\n"
+        "from clinic_ivr.calllog import write_call\n"
+        "for i in range(int(sys.argv[4])):\n"
+        "    write_call(Path(sys.argv[2]), {'start': '2026-12-03T10:00:00+05:30',"
+        " 'call_id': f'{sys.argv[3]}-{i}', 'pad': 'x' * (300 + i % 200)})\n"
+    )
+    writers, per_writer = 8, 100
+    procs = [subprocess.Popen([sys.executable, "-c", child, str(ROOT / "agent"), str(tmp_path), f"w{w}", str(per_writer)])
+             for w in range(writers)]
+    assert all(p.wait(timeout=60) == 0 for p in procs)
+    lines = (tmp_path / "calls-2026-12.jsonl").read_text(encoding="utf-8").splitlines()
+    ids = {json.loads(line)["call_id"] for line in lines}  # a torn line fails to parse here
+    assert len(lines) == len(ids) == writers * per_writer
 
 
 def test_missed_call_description():
@@ -540,6 +563,50 @@ def test_session_staff_failover_on_sip_call_error_then_second_staff_succeeds(tmp
     assert attempts == ["tel:+919876543210", "tel:+919876543211"]
     assert session.call.outcome == "transferred"
     assert session.call.transfer_to == "+919876543211"
+
+
+def _fake_audio_stream(frames: list[bytes]):
+    """Stand-in for rtc.AudioStream that yields the given 48 kHz mono 16-bit frames."""
+    class _Stream:
+        def __init__(self, *_a, **_k):
+            self._frames = list(frames)
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if not self._frames:
+                await asyncio.sleep(3600)  # caller still on the line: wait for hang-up or cancel
+            data = self._frames.pop(0)
+            return types.SimpleNamespace(frame=types.SimpleNamespace(
+                data=data, samples_per_channel=len(data) // 2, sample_rate=48000))
+
+        async def aclose(self):
+            pass
+    return _Stream
+
+
+def test_record_voicemail_keeps_speech_and_drops_silence(tmp_path, monkeypatch):
+    from array import array
+
+    import pytest
+
+    quiet = array("h", [0, 3, -3] * 160).tobytes()       # 10 ms at the lab's silent level
+    speech = array("h", [0, 9000, -9000] * 160).tobytes()
+
+    async def record(frames, name):
+        monkeypatch.setattr(recording_mod.rtc, "AudioStream", _fake_audio_stream(frames), raising=False)
+        hangup = asyncio.Event()
+        asyncio.get_running_loop().call_later(0.2, hangup.set)
+        return await recording_mod.record_voicemail(object(), tmp_path / name, 15, hangup)
+
+    assert asyncio.run(record([quiet] * 200, "silent.wav")) == 0.0
+    assert not (tmp_path / "silent.wav").exists()
+
+    secs = asyncio.run(record([quiet] * 100 + [speech] * 100, "spoken.wav"))
+    assert secs == pytest.approx(2.0)
+    with wave.open(str(tmp_path / "spoken.wav")) as wav:
+        assert wav.getnframes() == 96000
 
 
 def test_session_all_busy_falls_back_to_voicemail(tmp_path, monkeypatch):

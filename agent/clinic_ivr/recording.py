@@ -4,11 +4,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import wave
+from array import array
 from pathlib import Path
 
 from livekit import rtc
 
 logger = logging.getLogger("clinic-ivr.recording")
+
+# A message whose loudest sample stays below this (16-bit scale, about -50 dBFS) holds
+# nothing a person said: the caller stayed silent after the beep. Speech on a phone line
+# peaks in the thousands; the silent recordings seen in the lab peaked at 0 to 3.
+SILENT_PEAK = 100
 
 
 async def find_audio_track(participant: rtc.RemoteParticipant, timeout: float = 5.0) -> rtc.Track | None:
@@ -44,6 +50,9 @@ async def record_voicemail(track: rtc.Track, path: Path, max_seconds: int,
                            hangup: asyncio.Event) -> float:
     """Record until the caller hangs up or max_seconds, and return the duration.
 
+    Returns 0.0, and writes no file, if the recording is under half a second or
+    holds only silence, so an empty message raises no voicemail alert.
+
     Audio is kept in memory (15 s is ~1.4 MB) and written once at the end in a
     thread: writing frame by frame rewrites the WAV header every 10 ms on the
     event loop, which stalled the call's audio.
@@ -51,12 +60,17 @@ async def record_voicemail(track: rtc.Track, path: Path, max_seconds: int,
     stream = rtc.AudioStream(track, sample_rate=48000, num_channels=1)
     duration = 0.0
     pcm = bytearray()
+    peak = 0
 
     async def pump() -> None:
-        nonlocal duration
+        nonlocal duration, peak
         async for event in stream:
             frame = event.frame
-            pcm.extend(bytes(frame.data))
+            data = bytes(frame.data)
+            pcm.extend(data)
+            samples = array("h", data)
+            if samples:
+                peak = max(peak, max(samples), -min(samples))
             duration += frame.samples_per_channel / frame.sample_rate
             if duration >= max_seconds:
                 return
@@ -70,7 +84,11 @@ async def record_voicemail(track: rtc.Track, path: Path, max_seconds: int,
             task.cancel()
         await asyncio.gather(pump_task, hang_task, return_exceptions=True)
         await stream.aclose()
+    logger.info("voicemail: %.1f s recorded, peak level %d", duration, peak)
     if duration < 0.5:
+        return 0.0
+    if peak < SILENT_PEAK:
+        logger.warning("voicemail held only silence (peak %d); not saved", peak)
         return 0.0
     await asyncio.to_thread(_write_wav, path, bytes(pcm))
     return duration

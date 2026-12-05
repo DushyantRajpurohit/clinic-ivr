@@ -64,6 +64,14 @@ def wav_seconds(path: Path) -> float:
         return w.getnframes() / w.getframerate()
 
 
+def wav_peak(path: Path) -> int:
+    """Loudest sample of a 16-bit WAV (0 = digital silence)."""
+    from array import array
+    with wave.open(str(path), "rb") as w:
+        samples = array("h", w.readframes(w.getnframes()))
+    return max(max(samples), -min(samples)) if samples else 0
+
+
 @dataclass
 class Call:
     id: str
@@ -272,6 +280,11 @@ class Lab:
                 rec = c.log.get("recording_file") or ""
                 if not rec or not 3.0 <= secs <= 7.0:
                     f.append(f"voicemail: {secs}s recorded to {rec or 'nothing'}, expected ~4-5 s")
+                elif rec.startswith("/data/recordings/"):
+                    local = LAB / "data" / "recordings" / rec[len("/data/recordings/"):]
+                    # the caller's 4 s tone must be in the file, not just 4 s of line silence
+                    if local.is_file() and wav_peak(local) < 1000:
+                        f.append(f"voicemail: {rec} holds no caller audio (peak {wav_peak(local)})")
         s = c.scores
         if "error" in s:
             f.append(f"audio: {s['error']}")

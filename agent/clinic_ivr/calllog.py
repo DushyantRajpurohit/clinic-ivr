@@ -3,17 +3,41 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import threading
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # Windows dev machines: the thread lock below is all there is
+    fcntl = None  # type: ignore[assignment]
+
 _lock = threading.Lock()
+
+
+def _append_line(path: Path, line: str) -> None:
+    """Append one whole line, safe against other processes writing the same file.
+
+    Every call runs in its own agent process, so a thread lock alone doesn't serialise
+    writers, and O_APPEND isn't atomic on every filesystem (a Windows folder mounted into
+    WSL lost most lines under concurrent writers). Hold an exclusive flock for the write.
+    """
+    data = memoryview((line + "\n").encode("utf-8"))
+    with _lock:
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o666)
+        try:
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            while data:
+                data = data[os.write(fd, data):]
+        finally:
+            os.close(fd)  # also releases the flock
 
 
 def log_alert(log_dir: Path, message: str) -> None:
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
-        with open(log_dir / "alerts.log", "a", encoding="utf-8") as fh:
-            fh.write(f"{dt.datetime.now().isoformat(timespec='seconds')} {message}\n")
+        _append_line(log_dir / "alerts.log", f"{dt.datetime.now().isoformat(timespec='seconds')} {message}")
     except OSError:
         pass
 
@@ -23,8 +47,7 @@ def write_call(log_dir: Path, record: dict) -> None:
         log_dir.mkdir(parents=True, exist_ok=True)
         month = str(record.get("start", ""))[:7] or dt.datetime.now().strftime("%Y-%m")
         line = json.dumps(record, ensure_ascii=False, default=str)
-        with _lock, open(log_dir / f"calls-{month}.jsonl", "a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
+        _append_line(log_dir / f"calls-{month}.jsonl", line)
     except OSError:
         pass
 
