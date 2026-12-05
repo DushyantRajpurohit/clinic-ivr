@@ -342,6 +342,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--only", choices=["functional", "load"])
     parser.add_argument("--concurrent", type=int, default=10)
+    parser.add_argument("--one-at-a-time", action="store_true",
+                        help="place the functional calls one by one (for screen recordings)")
     args = parser.parse_args()
 
     running = sh(["docker", "ps", "--format", "{{.Names}}"]).split()
@@ -387,11 +389,14 @@ def main() -> int:
             [lab.call("wrong-key", clinics[1]), lab.call("no-input", clinics[2]),
              lab.call("hangup-in-menu", clinics[3]), lab.call("voicemail", clinics[4])],
         ]
+        if args.one_at_a_time:
+            batches = [[c] for batch in batches for c in batch]
         for batch in batches:
             lab.run_batch(batch, timeout=180, stagger=1.0)
             all_calls += batch
             done = sum(1 for c in batch if c.log)
-            print(f"  batch of {len(batch)}: {done} logged")
+            if not args.one_at_a_time:
+                print(f"  batch of {len(batch)}: {done} logged")
         sections.append(("Functional", list(all_calls)))
 
     load_info = {}
