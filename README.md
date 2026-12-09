@@ -38,6 +38,7 @@ patient -> PSTN -> Jio SBC -> SIP/RTP -> LiveKit SIP -> LiveKit room -> clinic-i
 | `docs/Clinic-IVR-Install-Guide.pdf` | Install and use guide for the lab and the clinic server, with screenshots (source: `install-guide.md`). |
 | `docs/Clinic-IVR-Jio-SIP-Guide.pdf` | Getting the Jio SIP trunk: cost, time to go live, documents and steps (source: `jio-sip-trunk-guide.md`). |
 | `docs/Clinic-IVR-Jio-Integration.pdf` | How Jio calls reach the server: what Jio provides, the call path and SIP messages, clinic routing, booking, transfer, our configuration, tests and troubleshooting (source: `jio-integration.html`, printed with headless Chrome). |
+| `docs/Clinic-IVR-Phone-Booking.pdf` | How a phone booking works, step by step: who does what, the requests sent, what the caller hears, the call log, what can go differently, and what is left before go-live (source: `phone-booking.html`). |
 | `booking/` | Demo appointment book the IVR books into (menu key 1): SQLite slots API plus a live slot-grid page on http://localhost:8095. Stands in for the clinic's booking software. |
 | `legacy/asterisk/` | The previous Asterisk implementation, kept as a fallback reference. |
 

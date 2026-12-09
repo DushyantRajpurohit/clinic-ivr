@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clinic IVR: how a phone booking works, step by step</title>
+<style>
+@font-face { font-family: "Inter"; src: url("../lab/console/ui/fonts/inter-100_900-normal.woff2") format("woff2"); font-weight: 100 900; }
+@page { size: A4; margin: 16mm 16mm 18mm; }
+:root { --ink: #1d1d1f; --muted: #5f5f66; --line: #d2d2d7; --soft: #f5f5f7; --accent: #0071e3; --green: #1a7f37; --amber: #a85400; }
+* { box-sizing: border-box; }
+html { font-family: "Inter", "Segoe UI", sans-serif; font-feature-settings: "cv11", "ss03"; color: var(--ink);
+  font-size: 10pt; line-height: 1.5; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; }
+h1 { font-size: 24pt; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 6px; font-weight: 700; }
+h2 { font-size: 14.5pt; letter-spacing: -0.015em; margin: 22px 0 8px; font-weight: 650; break-after: avoid; }
+h3 { font-size: 11pt; margin: 14px 0 4px; font-weight: 650; break-after: avoid; }
+p { margin: 0 0 8px; }
+ul, ol { margin: 0 0 8px; padding-left: 18px; }
+li { margin: 2px 0; }
+code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 8.6pt; background: var(--soft); padding: 0 3px; border-radius: 3px; }
+.sub { color: var(--muted); font-size: 11pt; margin-bottom: 14px; }
+.meta { color: var(--muted); font-size: 8.8pt; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 6px 0; margin: 10px 0 16px; }
+table { width: 100%; border-collapse: collapse; margin: 6px 0 12px; font-size: 8.9pt; break-inside: auto; }
+th, td { text-align: left; vertical-align: top; padding: 5px 7px; border-bottom: 1px solid var(--line); }
+th { background: var(--soft); font-weight: 600; }
+tr { break-inside: avoid; }
+.box { background: var(--soft); border-radius: 8px; padding: 10px 12px; margin: 8px 0 12px; break-inside: avoid; }
+.box.blue { background: #eaf3fe; }
+.box.amber { background: #fff4e5; }
+.box b.t { display: block; margin-bottom: 3px; }
+figure { margin: 8px 0 14px; break-inside: avoid; }
+figcaption { color: var(--muted); font-size: 8.6pt; margin-top: 4px; }
+svg { width: 100%; height: auto; display: block; }
+svg text { font-family: "Inter", "Segoe UI", sans-serif; }
+.steps { counter-reset: s; list-style: none; padding: 0; }
+.steps > li { counter-increment: s; position: relative; padding-left: 26px; margin: 6px 0; break-inside: avoid; }
+.steps > li::before { content: counter(s); position: absolute; left: 0; top: 1px; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--accent); color: #fff; font-size: 8pt; font-weight: 700; display: grid; place-items: center; }
+.tag { display: inline-block; font-size: 7.6pt; font-weight: 600; padding: 0 6px; border-radius: 999px; background: #fff4e5; color: var(--amber); }
+.tag.ok { background: #e8f5ec; color: var(--green); }
+.pb { break-before: page; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+</style>
+</head>
+<body>
+<h1>How a phone booking works, step by step</h1>
+<p class="sub">What happens from the moment a patient dials a clinic number to the moment their appointment is saved: who does each step, what is said, what is sent, and what can go differently.</p>
+<p class="meta">Clinic IVR project · 9 December 2026 · Companion to <i>Clinic-IVR-Jio-Integration.pdf</i>. The examples come from real lab test calls on 9 December 2026. Items marked <span class="tag">to do before go-live</span> are not built or set up yet.</p>
+
+<h2>In short</h2>
+<ul>
+  <li>The patient calls the clinic number, chooses a language, and presses <b>1</b> on the menu.</li>
+  <li>The IVR asks the clinic's booking system for the <b>next three free slots</b> and reads them out: <i>"For today 5:00 PM, press 1. For today 5:30 PM, press 2. For today 6:00 PM, press 3. To speak to our staff, press 0."</i></li>
+  <li>The patient presses <b>2</b>. The IVR books 5:30 PM <b>only if it is still free</b>, then says <i>"Your appointment is booked for today 5:30 PM."</i> and ends the call.</li>
+  <li>The booking is now in the booking system, marked "booked by phone" with the caller's number and a booking ID. The call log has a line saying <code>booked</code>. Reception sees it on the appointment-book page straight away.</li>
+  <li>If anything gets in the way (no free slots, booking system down, no key pressed, 0 pressed), the patient is <b>put through to staff</b>. Nobody is left stuck in the menu.</li>
+</ul>
+
+<h2>Who takes part</h2>
+<table>
+  <tr><th style="width:22%">Part</th><th style="width:18%">Who runs it</th><th>Its job in a booking</th></tr>
+  <tr><td><b>Patient's phone</b></td><td>The patient</td><td>Dials the number, listens, presses keys. Any phone works: mobile or landline, any operator.</td></tr>
+  <tr><td><b>Jio</b></td><td>Jio</td><td>Owns the clinic numbers. Delivers the call to our server and passes on the key presses. Knows nothing about appointments.</td></tr>
+  <tr><td><b>livekit-sip</b></td><td>Us (open-source, on our server)</td><td>Answers the call from Jio. Turns phone audio and key presses into something the IVR can use.</td></tr>
+  <tr><td><b>LiveKit server</b></td><td>Us (open-source, on our server)</td><td>Gives each call its own "room" and carries audio between the patient and the IVR.</td></tr>
+  <tr><td><b>IVR agent</b> (<code>clinic-ivr</code>)</td><td>Us (our code)</td><td>Runs the conversation: picks the clinic, plays the menu, asks for free slots, reads them out, books the chosen one, confirms, writes the call log.</td></tr>
+  <tr><td><b>Booking system</b></td><td>Us today (demo); the clinic's software later</td><td>Knows which slots are free. Saves the booking. Refuses a slot that someone else already has.</td></tr>
+  <tr><td><b>Appointment-book page</b></td><td>Us (part of the booking system)</td><td>Shows reception each clinic's day, with phone bookings highlighted as they happen.</td></tr>
+</table>
+
+<figure>
+<svg viewBox="0 0 760 560" role="img" aria-label="Sequence of one phone booking">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d1d1f"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0071e3"/></marker>
+  </defs>
+  <g font-size="11" font-weight="650" text-anchor="middle">
+    <rect x="10" y="4" width="110" height="28" rx="6" fill="#f5f5f7"/><text x="65" y="23">Patient</text>
+    <rect x="150" y="4" width="100" height="28" rx="6" fill="#fff4e5"/><text x="200" y="23">Jio</text>
+    <rect x="280" y="4" width="140" height="28" rx="6" fill="#eaf3fe"/><text x="350" y="23">livekit-sip + LiveKit</text>
+    <rect x="450" y="4" width="120" height="28" rx="6" fill="#0071e3"/><text x="510" y="23" fill="#fff">IVR agent</text>
+    <rect x="610" y="4" width="140" height="28" rx="6" fill="#f5f5f7"/><text x="680" y="23">Booking system</text>
+  </g>
+  <g stroke="#d2d2d7" stroke-dasharray="3 3"><line x1="65" y1="32" x2="65" y2="552"/><line x1="200" y1="32" x2="200" y2="552"/><line x1="350" y1="32" x2="350" y2="552"/><line x1="510" y1="32" x2="510" y2="552"/><line x1="680" y1="32" x2="680" y2="552"/></g>
+  <g font-size="9.5">
+    <g fill="#0071e3" font-weight="700" font-size="9">
+      <circle cx="14" cy="50" r="8"/><circle cx="14" cy="72" r="8"/><circle cx="14" cy="94" r="8"/><circle cx="14" cy="128" r="8"/>
+      <circle cx="14" cy="166" r="8"/><circle cx="14" cy="200" r="8"/><circle cx="14" cy="232" r="8"/><circle cx="14" cy="262" r="8"/>
+      <circle cx="14" cy="296" r="8"/><circle cx="14" cy="330" r="8"/><circle cx="14" cy="364" r="8"/><circle cx="14" cy="396" r="8"/>
+      <circle cx="14" cy="430" r="8"/><circle cx="14" cy="464" r="8"/><circle cx="14" cy="498" r="8"/><circle cx="14" cy="532" r="8"/>
+    </g>
+    <g fill="#fff" font-weight="700" font-size="8.5" text-anchor="middle">
+      <text x="14" y="53">1</text><text x="14" y="75">2</text><text x="14" y="97">3</text><text x="14" y="131">4</text>
+      <text x="14" y="169">5</text><text x="14" y="203">6</text><text x="14" y="235">7</text><text x="14" y="265">8</text>
+      <text x="14" y="299">9</text><text x="14" y="333">10</text><text x="14" y="367">11</text><text x="14" y="399">12</text>
+      <text x="14" y="433">13</text><text x="14" y="467">14</text><text x="14" y="501">15</text><text x="14" y="535">16</text>
+    </g>
+    <line x1="65" y1="50" x2="198" y2="50" stroke="#1d1d1f" marker-end="url(#a)"/><text x="132" y="45" text-anchor="middle">dials 0120 456 7891</text>
+    <line x1="200" y1="72" x2="348" y2="72" stroke="#1d1d1f" marker-end="url(#a)"/><text x="275" y="67" text-anchor="middle">INVITE (call offer)</text>
+    <line x1="350" y1="94" x2="508" y2="94" stroke="#0071e3" marker-end="url(#b)"/><text x="430" y="89" text-anchor="middle" fill="#0071e3">new room; agent joins</text>
+    <line x1="510" y1="128" x2="67" y2="128" stroke="#1d1d1f" marker-end="url(#a)"/><text x="290" y="123" text-anchor="middle">"For Hindi press 1, for English press 2" … welcome, recording notice</text>
+    <line x1="65" y1="166" x2="508" y2="166" stroke="#1d1d1f" marker-end="url(#a)"/><text x="290" y="161" text-anchor="middle">menu: "… To book an appointment, press 1 …"  →  key 1</text>
+    <line x1="510" y1="200" x2="678" y2="200" stroke="#1d1d1f" marker-end="url(#a)"/><text x="595" y="195" text-anchor="middle">which slots are free?</text>
+    <line x1="680" y1="232" x2="512" y2="232" stroke="#1d1d1f" marker-end="url(#a)"/><text x="595" y="227" text-anchor="middle">5:00, 5:30, 6:00 PM</text>
+    <line x1="510" y1="262" x2="67" y2="262" stroke="#1d1d1f" marker-end="url(#a)"/><text x="290" y="257" text-anchor="middle">"For today 5:00 PM, press 1. For today 5:30 PM, press 2 …"</text>
+    <line x1="65" y1="296" x2="508" y2="296" stroke="#1d1d1f" marker-end="url(#a)"/><text x="290" y="291" text-anchor="middle">key 2</text>
+    <line x1="510" y1="330" x2="678" y2="330" stroke="#1d1d1f" marker-end="url(#a)"/><text x="595" y="325" text-anchor="middle">book 5:30 PM for this caller</text>
+    <line x1="680" y1="364" x2="512" y2="364" stroke="#1d1d1f" marker-end="url(#a)"/><text x="595" y="359" text-anchor="middle">booked, ID BA93958</text>
+    <line x1="510" y1="396" x2="67" y2="396" stroke="#1d1d1f" marker-end="url(#a)"/><text x="290" y="391" text-anchor="middle">"Your appointment is booked for today 5:30 PM …"</text>
+    <line x1="510" y1="430" x2="352" y2="430" stroke="#0071e3" marker-end="url(#b)"/><text x="430" y="425" text-anchor="middle" fill="#0071e3">end call</text>
+    <line x1="350" y1="464" x2="202" y2="464" stroke="#1d1d1f" marker-end="url(#a)"/><text x="275" y="459" text-anchor="middle">BYE (hang up)</text>
+    <rect x="455" y="487" width="110" height="22" rx="4" fill="#fff4e5"/><text x="510" y="502" text-anchor="middle" fill="#a85400">call log: booked</text>
+    <rect x="612" y="521" width="136" height="22" rx="4" fill="#eaf3fe"/><text x="680" y="536" text-anchor="middle" fill="#0071e3">page shows the booking</text>
+  </g>
+</svg>
+<figcaption>Figure 1. One booking call. The numbers match the steps on the following pages. The whole lab call took 33 seconds.</figcaption>
+</figure>
+
+<h2>Part A. Before any call: what must already be in place</h2>
+<table>
+  <tr><th style="width:34%">What</th><th>Why it matters</th><th style="width:24%">Status</th></tr>
+  <tr><td>Jio has the six clinic numbers on our trunk</td><td>Without this, calls never reach our server.</td><td><span class="tag">to do before go-live</span> waiting on Jio</td></tr>
+  <tr><td>Each clinic's menu has <code>"1": book</code> in <code>config/clinics.yaml</code></td><td>This adds "To book an appointment, press 1" to the menu and tells the IVR what key 1 does.</td><td>Done in the lab; <span class="tag">to do before go-live</span> on the server</td></tr>
+  <tr><td>The booking system is running and the IVR knows its address</td><td>The IVR reads the address (<code>CLINIC_IVR_BOOKING_URL</code>) and a password (<code>CLINIC_IVR_BOOKING_TOKEN</code>) when it starts.</td><td>Done in the lab; <span class="tag">to do before go-live</span> on the server</td></tr>
+  <tr><td>Each clinic's doctor hours and slots are in the booking system</td><td>The booking system can only offer slots it knows about. The demo uses 15-minute slots, Mon–Sat 9 AM–1 PM and 5–8 PM, Sun 10 AM–1 PM, and fills some slots with made-up desk bookings.</td><td>Demo data only; <span class="tag">to do before go-live</span> real hours</td></tr>
+  <tr><td>Voice prompts for booking are recorded</td><td>The IVR builds each sentence from short clips: "For", the day ("today", "tomorrow", "Friday"), the time ("5:30 PM"), "press 2". There is one clip for each quarter hour from 6:00 AM to 10:45 PM, in Hindi and English.</td><td>Computer voices in the lab; <span class="tag">to do before go-live</span> real recordings</td></tr>
+  <tr><td>The IVR has warm workers waiting</td><td>Ten worker processes start with the server, so a new call is picked up within about a second.</td><td>Done</td></tr>
+</table>
+
+<h2>Part B. The call arrives (steps 1–3)</h2>
+<ol class="steps">
+  <li><b>The patient dials the clinic number.</b> Their operator (Airtel, Vi, BSNL or Jio) sees the number belongs to Jio and hands the call over. <i>Who: the patient's operator and Jio.</i></li>
+  <li><b>Jio sends the call to our server.</b> Jio's border server sends a SIP <code>INVITE</code> over the private fibre to our server. The <code>INVITE</code> says which number was dialled (0120 456 7891) and who is calling (the patient's number, unless they hid it). Our firewall lets it in only because it comes from Jio. <code>livekit-sip</code> checks that the dialled number is one of ours and answers the call. <i>Who: Jio, then livekit-sip.</i></li>
+  <li><b>The IVR joins the call.</b> LiveKit creates a room for this call and one of the IVR's waiting workers joins it. The IVR reads the dialled number, keeps its last 10 digits (1204567891), and looks it up: Sunrise Clinic. It also notes the caller's number and a call ID, for example <code>SCL_mpYTpPgM4ecA</code>. <i>Who: LiveKit, then the IVR agent.</i></li>
+</ol>
+
+<h2>Part C. Greeting and menu (steps 4–5)</h2>
+<ol class="steps" start="4" style="counter-reset: s 3">
+  <li><b>Language, welcome, recording notice.</b> The IVR plays <i>"नमस्ते। हिंदी के लिए 1 दबाएँ। For English, press 2."</i> The patient presses 2. The IVR then plays <i>"Welcome to Sunrise Clinic."</i> and the recording notice. If the clinic is <b>closed</b> at this moment, the IVR plays the closed message and offers voicemail instead. Booking is not offered after hours today (see Part G).</li>
+  <li><b>The menu, and key 1.</b> The IVR plays <i>"To speak to our staff, press 0. To book an appointment, press 1. For our timings, press 2. For directions, press 3. To leave a message, press 9."</i> The patient can press before the menu finishes. The IVR stops talking the moment a key arrives.<br>
+  <b>How the key reaches the IVR:</b> the phone sends the tone for "1". Jio passes it on as a key-press event inside the call audio (the RFC 4733 standard). <code>livekit-sip</code> turns that into a "key 1" message in the call's room, and the IVR receives it. If Jio sent keys in a different format (SIP INFO), the IVR would not hear them. That is why this is one of the questions Jio must answer in writing.</li>
+</ol>
+
+<h2>Part D. Finding free slots (steps 6–8)</h2>
+<ol class="steps" start="6" style="counter-reset: s 5">
+  <li><b>The IVR asks the booking system for free slots.</b> It sends:<br>
+  <code>GET /api/free?clinic=clinic1&amp;limit=3&amp;call_id=SCL_mpYTpPgM4ecA&amp;phone=7090600001</code><br>
+  This request runs alongside the call audio and gives up after 4 seconds, so a slow booking system can't freeze the call. <i>Who: the IVR agent.</i></li>
+  <li><b>The booking system picks the slots.</b> It looks at Sunrise Clinic's slots and takes the first three that are <b>free</b> and start <b>at least 30 minutes from now</b>, earliest first. At 2:36 PM, the morning is over and 5:15 PM is already taken at the desk, so it answers <code>5:00 PM, 5:30 PM, 6:00 PM</code>. It also notes "this call was offered these three", so the appointment-book page can outline them for reception. If today is full, the slots can be tomorrow or later in the week. <i>Who: the booking system.</i></li>
+  <li><b>The IVR reads them out.</b> It strings short clips together into one sentence per slot:
+    <table>
+      <tr><th>Language</th><th>Clips played</th><th>Sounds like</th></tr>
+      <tr><td>English</td><td>"For" + "today" + "5:00 PM" + "press 1."</td><td><i>For today 5:00 PM, press 1.</i></td></tr>
+      <tr><td>Hindi</td><td>"आज" + "शाम 5 बजे" + "के लिए 1 दबाएँ।"</td><td><i>आज शाम 5 बजे के लिए 1 दबाएँ।</i></td></tr>
+    </table>
+    It starts with <i>"The next free appointments are:"</i> and ends with <i>"To speak to our staff, press 0."</i> The day is said as "today", "tomorrow" or the weekday name. Again, the patient can press as soon as they hear the slot they want.</li>
+</ol>
+
+<h2>Part E. Booking the slot (steps 9–12)</h2>
+<ol class="steps" start="9" style="counter-reset: s 8">
+  <li><b>The patient presses 2.</b> The IVR waits up to 8 seconds for a key after the list finishes.</li>
+  <li><b>The IVR asks for that exact slot.</b> It sends:<br>
+  <code>POST /api/bookings {"clinic": "clinic1", "start": "2026-12-09T17:30", "phone": "7090600001", "call_id": "SCL_mpYTpPgM4ecA", "source": "ivr"}</code></li>
+  <li><b>The booking system books it only if it is still free.</b> It changes the slot from free to booked in one step that checks "is it still free?" at the same moment. If two patients press for 5:30 PM at the same instant, only one wins. The other gets "taken" (see Part G). The winner gets a booking ID, here <b>BA93958</b>. Saved with the slot: the caller's number, the call ID, the booking ID, the time it was booked, and "booked by phone". <i>Who: the booking system.</i></li>
+  <li><b>The IVR confirms.</b> It plays <i>"Your appointment is booked for"</i> + "today" + "5:30 PM" + <i>"We will send the details to this number. Thank you for calling."</i> <span class="tag">to do before go-live</span> Nothing is sent yet. Either we add an SMS or WhatsApp confirmation, or we cut that sentence from the prompt.</li>
+</ol>
+
+<h2>Part F. After the booking (steps 13–16)</h2>
+<ol class="steps" start="13" style="counter-reset: s 12">
+  <li><b>The IVR ends the call</b> by closing the call's room.</li>
+  <li><b><code>livekit-sip</code> hangs up with Jio</b> (SIP <code>BYE</code>). The Jio channel is free for the next caller.</li>
+  <li><b>The IVR writes the call log.</b> One line per call, in <code>data/logs/calls-2026-12.jsonl</code>. This is the real line from the lab test:
+<div class="box" style="font-family: 'Cascadia Mono', Consolas, monospace; font-size: 7.8pt; line-height: 1.45">{"call_id": "SCL_mpYTpPgM4ecA", "clinic": "clinic1", "clinic_name": "Sunrise Clinic", "did": "1204567891",<br>
+&nbsp;"caller": "7090600001", "start": "2026-12-09T14:36:24+05:30", "end": "2026-12-09T14:36:57+05:30",<br>
+&nbsp;"duration_s": 33, "language": "en", "keys": ["1", "2"], "outcome": <b>"booked"</b>,<br>
+&nbsp;"booking_id": <b>"BA93958"</b>, "booking_slot": <b>"2026-12-09T17:30"</b>, ...}</div></li>
+  <li><b>Reception sees it.</b> The appointment-book page checks for news every second. It switches to the clinic and day being booked, outlines the three slots the caller is hearing (numbered 1–3), then turns the booked one blue with the caller's last four digits. A side panel lists each phone booking: "Booked Today 5:30 PM · Sunrise Clinic · ••0001 · BA93958".</li>
+</ol>
+
+<div class="box blue"><b class="t">Three places say the appointment was booked by phone</b>
+1. <b>The booking system</b>: the slot is booked, marked <i>ivr</i>, with the caller's number and the booking ID.&nbsp; 2. <b>The call log</b>: <code>outcome: booked</code> with the same booking ID and slot.&nbsp; 3. <b>The appointment-book page</b>: the slot is blue and the booking is in the "On the phone" list. The booking ID ties all three together.</div>
+
+<h2>Part G. When things go differently</h2>
+<table>
+  <tr><th style="width:30%">What happens</th><th>What the IVR does</th><th style="width:20%">Call log outcome</th></tr>
+  <tr><td>The patient presses <b>0</b> while hearing the slots</td><td>Puts them through to the clinic's staff (then voicemail if nobody answers).</td><td><code>transferred</code></td></tr>
+  <tr><td>The patient presses <b>nothing</b> for 8 seconds</td><td>Reads fresh free slots again. After two silences in a row, puts them through to staff.</td><td><code>transferred</code></td></tr>
+  <tr><td>The patient presses a <b>wrong key</b> (say 7)</td><td>"Sorry, that is not a valid option." Then reads the slots again. Two tries in total, then staff.</td><td><code>transferred</code></td></tr>
+  <tr><td><b>Someone else got the slot</b> between hearing it and pressing</td><td>"Sorry, that time was just booked by someone else." Asks the booking system again and reads the new free slots. Up to two retries.</td><td><code>booked</code> on the next pick</td></tr>
+  <tr><td><b>No free slots</b> in the next 7 days</td><td>"Sorry, there are no free appointments in the next few days. Let me connect you to our staff."</td><td><code>transferred</code></td></tr>
+  <tr><td>The booking system is <b>down or slow</b> (no answer in 4 s)</td><td>"Sorry, booking is not available right now. Let me connect you to our staff."</td><td><code>transferred</code></td></tr>
+  <tr><td>The patient <b>hangs up</b> during the slots</td><td>Nothing is booked. The offer is still listed on the page.</td><td><code>booking</code></td></tr>
+  <tr><td>The patient <b>hangs up</b> during the confirmation</td><td>The booking stands: it was saved before the confirmation started.</td><td><code>booked</code></td></tr>
+  <tr><td>The patient <b>hid their number</b></td><td>The booking is saved with an empty phone number. Reception sees "withheld" and cannot call back.</td><td><code>booked</code></td></tr>
+  <tr><td>The patient chose <b>Hindi</b></td><td>The same steps, with Hindi clips in Hindi word order.</td><td>same</td></tr>
+  <tr><td>The clinic is <b>closed</b> when they call</td><td>The menu is not played, so booking is not offered: closed message, then voicemail. We could allow booking after hours. That's a small change in the IVR if the clinics want it.</td><td><code>closed</code> / <code>voicemail</code></td></tr>
+  <tr><td>The patient called the <b>common line</b></td><td>The common line only asks "which clinic?". After they choose, they get that clinic's menu, including key 1.</td><td>as above</td></tr>
+</table>
+
+<h2>Part H. Lab today vs live with Jio</h2>
+<table>
+  <tr><th style="width:24%">Piece</th><th>In the lab (working today)</th><th>Live</th></tr>
+  <tr><td>Phone network</td><td>An Asterisk container plays Jio and places scripted calls</td><td>Jio's real trunk. The same SIP messages and the same key-press format, if Jio confirms RFC 4733.</td></tr>
+  <tr><td>livekit-sip, LiveKit, IVR</td><td>Same software</td><td>Same software, no change</td></tr>
+  <tr><td>Booking system</td><td>Demo book (<code>booking/server.py</code>) with made-up doctors and desk bookings</td><td>Either the clinics' own software through a small adapter, or our booking service with real hours, a login for reception, and backups</td></tr>
+  <tr><td>Wiring the IVR to the booking system</td><td>Set in <code>lab/docker-compose.yml</code></td><td><span class="tag">to do before go-live</span> add to the live <code>docker-compose.yml</code></td></tr>
+  <tr><td>Voices</td><td>Computer voices (Piper)</td><td>Real recordings, or a good Hindi and English computer voice</td></tr>
+  <tr><td>Confirmation to the patient</td><td>Spoken only</td><td>Spoken, plus SMS or WhatsApp if we add it</td></tr>
+</table>
+
+<h2>Part I. If the clinics already use booking software</h2>
+<p>The IVR only ever asks two questions: <b>"what are the next free slots for this clinic?"</b> and <b>"book this slot for this caller"</b>. For a clinic with its own software (Practo, a hospital system, Google Calendar), we write a small adapter that answers those two questions from that software. Nothing else in the IVR changes. What we need from the vendor:</p>
+<ul>
+  <li>an API to <b>list free slots</b> per doctor or clinic, and to <b>create a booking</b> with a phone number;</li>
+  <li>a guarantee that creating a booking <b>fails if the slot is already taken</b>, so two callers can't both get it;</li>
+  <li>API keys, and the API's speed limits (the IVR allows 4 seconds per request).</li>
+</ul>
+<p>If the clinics book on paper or in a register, our booking service becomes their appointment book. Reception would then add walk-ins and desk bookings there instead of on paper, so the IVR never offers a slot that is already taken. <span class="tag">to do before go-live</span> the page only shows bookings today; it needs "add" and "cancel" buttons for reception.</p>
+
+<h2>Part J. Steps left before patients can book on the live number</h2>
+<ol>
+  <li>Jio trunk live, and Jio confirms key presses as RFC 2833 / 4733 (see the Jio integration document).</li>
+  <li>Decide the booking system: the clinics' software (adapter) or ours (real hours, login, backups).</li>
+  <li>Add the booking service and its address to the live server setup.</li>
+  <li>Set <code>"1": book</code> for each clinic in <code>config/clinics.yaml</code>.</li>
+  <li>Record the booking prompts, or choose the computer voice.</li>
+  <li>Decide the confirmation: add SMS or WhatsApp, or remove "We will send the details to this number" from the prompt.</li>
+  <li>Decide whether booking should also work when the clinic is closed.</li>
+  <li>Test on the real number from Jio, Airtel and Vi phones: press 1, pick a slot, and check that it shows as booked on the page and in the call log.</li>
+</ol>
+
+</body>
+</html>
