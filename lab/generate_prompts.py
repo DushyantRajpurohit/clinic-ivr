@@ -81,6 +81,9 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as tmp:
         for path, text in prompts.items():
+            # booking pieces are strung together at call time ("For | today | 10:30 AM | press 1"):
+            # keep their edges tight so the sentence flows
+            piece = any(f"/{d}/" in path for d in ("book", "day", "time"))
             parts = []
             for i, (lang, chunk) in enumerate(chunks(lab_text(str(text)))):
                 key = hashlib.sha1(f"{lang}|{engine(lang)}|{chunk}".encode()).hexdigest()
@@ -97,11 +100,13 @@ def main() -> None:
                 part = Path(tmp) / f"{i}.wav"
                 # a short breath between the Hindi and English parts of one prompt
                 subprocess.run(["sox", "-q", str(clip), "-r", str(args.rate), "-c", "1", "-b", "16",
-                                str(part), "pad", "0", "0.25"], check=True)
+                                str(part), *(["silence", "1", "0.02", "0.5%", "reverse", "silence", "1", "0.02",
+                                              "0.5%", "reverse", "pad", "0", "0.08"] if piece else
+                                             ["pad", "0", "0.25"])], check=True)
                 parts.append(str(part))
             dst = args.out / f"{path}.wav"
             dst.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["sox", "-q", *parts, str(dst), "pad", "0.15", "0"], check=True)
+            subprocess.run(["sox", "-q", *parts, str(dst), "pad", "0.02" if piece else "0.15", "0"], check=True)
     names = {"piper": "Piper (neural)", "espeak": "espeak-ng"}
     print(f"generated {len(prompts)} prompts under {args.out} at {args.rate} Hz "
           f"(English: {names[engine('en')]}, Hindi: {names[engine('hi')]})")

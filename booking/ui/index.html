@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Appointment book · Clinic IVR demo</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>Appointment book</h1>
+      <p class="small">What the IVR offers callers and what it books, live. <span class="tag">Demo data</span></p>
+    </div>
+    <div class="top-right">
+      <p class="clock num" data-clock>–</p>
+      <button type="button" class="text-link" data-reset>Reset demo book</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <nav class="clinics" aria-label="Clinics"><ul data-clinics></ul></nav>
+
+    <section class="book" aria-labelledby="book-title">
+      <div class="book-head">
+        <div>
+          <h2 id="book-title" data-clinic-name>–</h2>
+          <p class="small" data-doctor></p>
+        </div>
+        <ul class="legend small" aria-label="Legend">
+          <li><i class="sw free"></i>Free</li>
+          <li><i class="sw desk"></i>Booked at the desk</li>
+          <li><i class="sw offer"></i>Offered on a call</li>
+          <li><i class="sw phone"></i>Booked by phone</li>
+        </ul>
+      </div>
+      <div class="days" role="tablist" aria-label="Day" data-days></div>
+      <div data-grid></div>
+    </section>
+
+    <aside class="feed" aria-labelledby="feed-title">
+      <h2 id="feed-title">On the phone</h2>
+      <p class="small">Each call that asks for an appointment shows here: the free times it heard, then the one it booked.</p>
+      <ol data-feed aria-live="polite"></ol>
+    </aside>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

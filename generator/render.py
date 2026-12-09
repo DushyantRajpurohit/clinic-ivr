@@ -37,7 +37,7 @@ TEMPLATES = HERE / "templates"
 DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
-ACTION_RE = re.compile(r"^(staff|queue|voicemail|info:[a-z][a-z0-9_]*|clinic:[a-z][a-z0-9_]*)$")
+ACTION_RE = re.compile(r"^(staff|queue|voicemail|book|info:[a-z][a-z0-9_]*|clinic:[a-z][a-z0-9_]*)$")
 MENU_KEY_RE = re.compile(r"^[0-9*]$")
 
 SITE_DEFAULTS = {
@@ -175,7 +175,7 @@ def parse_hours(rules: list, where: str) -> list[dict]:
 def parse_action(value, where):
     value = str(value)
     if not ACTION_RE.match(value):
-        raise ConfigError(f"{where}: {value!r} is not an action (staff, voicemail, info:<name>, clinic:<id>)")
+        raise ConfigError(f"{where}: {value!r} is not an action (staff, voicemail, book, info:<name>, clinic:<id>)")
     kind, _, arg = value.partition(":")
     if kind == "queue":
         kind = "staff"
@@ -505,6 +505,7 @@ def menu_text(items, lang, names):
     phrases = {
         "staff": ("to speak to our staff", "हमारे स्टाफ़ से बात करने के लिए"),
         "voicemail": ("to leave a message", "संदेश छोड़ने के लिए"),
+        "book": ("to book an appointment", "अपॉइंटमेंट बुक करने के लिए"),
         "info:timings": ("for our timings", "समय जानने के लिए"),
         "info:directions": ("for directions", "पता जानने के लिए"),
     }
@@ -592,6 +593,11 @@ def build_prompts(model):
                 elif kind == "info":
                     add(f"custom/{cid}/{lang}/{arg}", f"[{arg}: write this message]")
 
+    booking_langs = sorted({l for c in model["clinics"] if any(k == "book" for _, k, _ in c["menu_items"])
+                            for l in c["languages"]})
+    for lang in booking_langs:
+        add_booking_prompts(add, t, lang)
+
     cl = model["common_line"]
     if cl:
         for lang in cl["languages"]:
@@ -599,6 +605,41 @@ def build_prompts(model):
                                                         "नमस्ते, कॉल करने के लिए धन्यवाद।"))
             add(f"custom/common-line/{lang}/menu", menu_text(cl["menu_items"], lang, names))
     return prompts
+
+
+# Booking reads out slot times, so every quarter hour a clinic could offer gets a clip.
+BOOKING_FIRST_MIN = 6 * 60
+BOOKING_LAST_MIN = 22 * 60 + 45
+DAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def add_booking_prompts(add, t, lang):
+    """Pieces the agent strings together: "For | today | 10:30 AM | press 1." (hi: day time "के लिए 1 दबाएँ")."""
+    b = f"custom/common/{lang}/book"
+    add(f"{b}/intro", t(lang, "The next free appointments are:", "अगली खाली अपॉइंटमेंट हैं:"))
+    if lang != "hi":
+        add(f"{b}/for", t(lang, "For", ""))
+    for key in (1, 2, 3):
+        add(f"{b}/press-{key}", t(lang, f"press {key}.", f"के लिए {key} दबाएँ।"))
+    add(f"{b}/staff-0", t(lang, "To speak to our staff, press 0.", "स्टाफ़ से बात करने के लिए 0 दबाएँ।"))
+    add(f"{b}/confirmed", t(lang, "Your appointment is booked for", "आपकी अपॉइंटमेंट"))
+    add(f"{b}/confirmed-end", t(lang,
+        "We will send the details to this number. Thank you for calling.",
+        "के लिए बुक हो गई है। इसकी जानकारी इसी नंबर पर भेजी जाएगी। कॉल करने के लिए धन्यवाद।"))
+    add(f"{b}/taken", t(lang, "Sorry, that time was just booked by someone else.",
+                        "माफ़ कीजिए, यह समय अभी किसी और ने बुक कर लिया।"))
+    add(f"{b}/none", t(lang, "Sorry, there are no free appointments in the next few days. "
+                             "Let me connect you to our staff.",
+                       "माफ़ कीजिए, अगले कुछ दिनों में कोई अपॉइंटमेंट खाली नहीं है। आपको स्टाफ़ से जोड़ रहे हैं।"))
+    add(f"{b}/unavailable", t(lang, "Sorry, booking is not available right now. Let me connect you to our staff.",
+                              "माफ़ कीजिए, अभी बुकिंग नहीं हो पा रही। आपको स्टाफ़ से जोड़ रहे हैं।"))
+    d = f"custom/common/{lang}/day"
+    add(f"{d}/today", t(lang, "today", "आज"))
+    add(f"{d}/tomorrow", t(lang, "tomorrow", "कल"))
+    for i, key in enumerate(DAY_KEYS):
+        add(f"{d}/{key}", t(lang, DAYS_EN[i], DAYS_HI[i]))
+    for m in range(BOOKING_FIRST_MIN, BOOKING_LAST_MIN + 1, 15):
+        add(f"custom/common/{lang}/time/{m // 60:02d}{m % 60:02d}", t(lang, _time_en(m), _time_hi(m)))
 
 
 def prompts_markdown(prompts, model):

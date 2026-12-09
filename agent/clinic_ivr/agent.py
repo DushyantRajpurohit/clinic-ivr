@@ -16,6 +16,7 @@ from livekit.agents import AgentServer, AutoSubscribe, JobContext, cli
 
 from .alerts import send_alerts
 from .audio import PromptPlayer
+from .booking import BookingClient, BookingError, day_prompt, time_prompt
 from .calllog import write_call
 from .config import Config, Location, last10, load_config, split_action
 from .dtmf import DtmfInbox
@@ -34,6 +35,8 @@ server = AgentServer(
 )
 
 MENU_TIMEOUT = 6.0
+BOOKING_TIMEOUT = 8.0
+BOOKING_OPTIONS = 3
 LANGUAGE_TIMEOUT = 5.0
 
 
@@ -54,14 +57,17 @@ class CallState:
     transfer_to: str = ""
     recording_file: str = ""
     voicemail_seconds: float = 0.0
+    booking_id: str = ""
+    booking_slot: str = ""
     finalized: bool = False
 
 
 class IvrSession:
     def __init__(self, ctx: JobContext, config: Config, participant: rtc.RemoteParticipant,
                  player: PromptPlayer, dtmf: DtmfInbox, hangup: asyncio.Event,
-                 call: CallState) -> None:
+                 call: CallState, booking: BookingClient | None = None) -> None:
         self.ctx = ctx
+        self.booking = booking
         self.config = config
         self.participant = participant
         self.player = player
@@ -211,6 +217,11 @@ class IvrSession:
             else:
                 await self.end_call()
             return "end"
+        if kind == "book":
+            if location.is_clinic:
+                await self.book(location, language)
+                return "end"
+            return "continue"
         if kind == "voicemail":
             if location.is_clinic:
                 await self.voicemail(location, intro=True)
@@ -220,6 +231,98 @@ class IvrSession:
         if is_default:
             await self.end_call()
         return "continue"
+
+    def slot_prompts(self, start: str, lang: str) -> list[str]:
+        today = dt.datetime.now(self.tz).date()
+        return [day_prompt(start, today, lang), time_prompt(start, lang)]
+
+    def offer_prompts(self, slots: list[str], lang: str) -> list[str]:
+        names = [f"custom/common/{lang}/book/intro"]
+        for key, start in enumerate(slots, 1):
+            # English: "For today 10:30 AM, press 1." Hindi: "आज सुबह साढ़े 10 बजे के लिए 1 दबाएँ।"
+            if lang != "hi":
+                names.append(f"custom/common/{lang}/book/for")
+            names += self.slot_prompts(start, lang)
+            names.append(f"custom/common/{lang}/book/press-{key}")
+        names.append(f"custom/common/{lang}/book/staff-0")
+        return names
+
+    async def book(self, clinic: Location, lang: str) -> None:
+        """Offer the next free slots from the booking system and book the one the caller picks."""
+        self.call.outcome = "booking"
+        self.step("booking")
+        caller = last10(self.call.caller_raw) or self.call.caller_raw
+        if self.booking is None:
+            logger.warning("menu has 'book' but CLINIC_IVR_BOOKING_URL is not set")
+            await self.booking_fallback(clinic, lang, "unavailable")
+            return
+        retakes = 0
+        tries = 0
+        while tries < 2 and not self.hangup.is_set():
+            try:
+                slots = await self.booking.free_slots(clinic.id, BOOKING_OPTIONS,
+                                                      call_id=self.call.call_id, phone=caller)
+            except BookingError as exc:
+                logger.warning("booking system: %s", exc)
+                await self.booking_fallback(clinic, lang, "unavailable")
+                return
+            if not slots:
+                await self.booking_fallback(clinic, lang, "none")
+                return
+            self.dtmf.clear()
+            self.step("booking", slots=slots)
+            await self.play(self.offer_prompts(slots, lang), barge_in=True)
+            if self.hangup.is_set():
+                return
+            key = await self.dtmf.get_one_then_clear(BOOKING_TIMEOUT)
+            if self.hangup.is_set():
+                return
+            if key is None:
+                self.call.no_input += 1
+                tries += 1
+                continue
+            self.call.keys.append(key)
+            if key == "0":
+                await self.transfer(clinic)
+                return
+            if not key.isdigit() or not 1 <= int(key) <= len(slots):
+                self.call.invalid_keys += 1
+                tries += 1
+                await self.play([f"custom/common/{lang}/invalid"])
+                continue
+            start = slots[int(key) - 1]
+            self.step("booking", slots=slots, choice=start)
+            try:
+                booking = await self.booking.book(clinic.id, start, phone=caller, call_id=self.call.call_id)
+            except BookingError as exc:
+                logger.warning("booking system: %s", exc)
+                await self.booking_fallback(clinic, lang, "unavailable")
+                return
+            if booking is None:
+                # someone else got it between the offer and the key press: offer fresh times
+                retakes += 1
+                if retakes > 2:
+                    break
+                await self.play([f"custom/common/{lang}/book/taken"])
+                continue
+            self.call.outcome = "booked"
+            self.call.booking_id = booking.booking_id
+            self.call.booking_slot = booking.start
+            self.step("booked", slot=booking.start, booking_id=booking.booking_id)
+            logger.info("booked %s at %s for %s (%s)", booking.start, clinic.id, caller, booking.booking_id)
+            await self.play([f"custom/common/{lang}/book/confirmed", *self.slot_prompts(booking.start, lang),
+                             f"custom/common/{lang}/book/confirmed-end"])
+            await self.end_call()
+            return
+        if not self.hangup.is_set():
+            await self.transfer(clinic)
+
+    async def booking_fallback(self, clinic: Location, lang: str, reason: str) -> None:
+        """No booking possible (no free slots / system down): say so and put the caller through to staff."""
+        self.call.outcome = f"booking_{reason}"
+        await self.play([f"custom/common/{lang}/book/{reason}"])
+        if not self.hangup.is_set():
+            await self.transfer(clinic)
 
     async def transfer(self, clinic: Location) -> None:
         self.call.outcome = "transfer"
@@ -368,6 +471,8 @@ class IvrSession:
             "transfer_to": self.call.transfer_to,
             "recording_file": self.call.recording_file,
             "voicemail_seconds": self.call.voicemail_seconds,
+            "booking_id": self.call.booking_id,
+            "booking_slot": self.call.booking_slot,
         }
         write_call(self.config.log_dir, record)
         self.alert_task = asyncio.create_task(send_alerts(self.config, final_location, record))
@@ -452,7 +557,7 @@ async def clinic_ivr(ctx: JobContext) -> None:
     ctx.add_shutdown_callback(_on_shutdown)
 
     player = PromptPlayer(ctx.room, config.prompts_dir)
-    session = IvrSession(ctx, config, participant, player, dtmf, hangup, call)
+    session = IvrSession(ctx, config, participant, player, dtmf, hangup, call, BookingClient.from_env())
     try:
         await player.start()
         did = last10(call.dialled_raw)

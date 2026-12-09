@@ -15,6 +15,7 @@ scored against the prompt WAVs (lab/phase1_audio.py, run in the agent image).
 Run inside WSL as root, with the lab stack up (bash lab/run.sh):
     python3 lab/phase1_test.py              # functional calls + 10-call load
     python3 lab/phase1_test.py --only load  # just the load test
+    python3 lab/phase1_test.py --only booking  # book an appointment by phone (key 1)
 Writes lab/data/lab-results/phase1-report-<time>.{md,json}.
 """
 from __future__ import annotations
@@ -102,6 +103,8 @@ class Lab:
         self.notice = wav_seconds(PROMPTS / "custom/common/en/recording-notice.wav")
         self.invalid = wav_seconds(PROMPTS / "custom/common/en/invalid.wav")
         self.vm_intro = wav_seconds(PROMPTS / "custom/common/en/vm-intro.wav")
+        confirmed = PROMPTS / "custom/common/en/book/confirmed.wav"
+        self.confirm = wav_seconds(confirmed) if confirmed.exists() else 0.0
 
     def p(self, clinic: str, name: str) -> Path:
         return PROMPTS / f"custom/{clinic}/en/{name}.wav"
@@ -147,6 +150,12 @@ class Lab:
             # 9 -> "leave a message" + beep, then a 4 s tone as the message.
             steps = to_menu + ["d9", f"w{self.vm_intro + 1.0:.1f}", "t440", "w4", "t0", "w1"]
             expect.update(keys=["9"], outcome="voicemail")
+        elif scenario == "book":
+            # 1 -> booking: the agent reads the next free slots; press 2 four seconds in
+            # (barge-in), then hear the confirmation.
+            steps = to_menu + ["d1", "w4", "d2", f"w{self.confirm + 8.0:.1f}"]
+            expect.update(keys=["1", "2"], outcome="booked")
+            audio["booked"] = str(PROMPTS / "custom/common/en/book/confirmed.wav")
         elif scenario == "hangup-in-menu":
             steps = to_menu  # steps end two seconds into the menu: the test hangs up
             expect.update(keys=[], outcome="menu")
@@ -275,6 +284,8 @@ class Lab:
                     f.append(f"log {key}={got!r}, expected {want!r}")
             if not c.log.get("duration_s"):
                 f.append("log has no duration")
+            if c.scenario == "book":
+                check_booking(c.log, f)
             if c.scenario == "voicemail":
                 secs = c.log.get("voicemail_seconds") or 0
                 rec = c.log.get("recording_file") or ""
@@ -303,6 +314,28 @@ class Lab:
                          f"{expected} scored {group[expected]:.2f}")
         if c.staff_expect and c.staff_lines != [c.staff_expect]:
             f.append(f"staff line dialled {c.staff_lines or 'none'}, expected {c.staff_expect}")
+
+
+BOOKING_URL = "http://127.0.0.1:8095"
+
+
+def check_booking(log: dict, failures: list[str]) -> None:
+    """The slot in the call log must be booked by this call in the appointment book."""
+    import urllib.request
+    slot, booking_id = log.get("booking_slot") or "", log.get("booking_id") or ""
+    if not slot or not booking_id:
+        failures.append(f"booking: call log has slot={slot!r} id={booking_id!r}")
+        return
+    try:
+        with urllib.request.urlopen(f"{BOOKING_URL}/api/slots?clinic={log['clinic']}&date={slot[:10]}",
+                                    timeout=5) as res:
+            rows = json.loads(res.read())["slots"]
+    except OSError as exc:
+        failures.append(f"booking: appointment book not reachable ({exc})")
+        return
+    row = next((r for r in rows if r["start"] == slot), None)
+    if row is None or row["status"] != "booked" or row["booking_id"] != booking_id or row["source"] != "ivr":
+        failures.append(f"booking: {slot} in the appointment book is {row}, expected booking {booking_id} by the IVR")
 
 
 def sample_load(stop: threading.Event, samples: list[dict]) -> None:
@@ -340,7 +373,7 @@ def host_info() -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--only", choices=["functional", "load"])
+    parser.add_argument("--only", choices=["functional", "booking", "load"])
     parser.add_argument("--concurrent", type=int, default=10)
     parser.add_argument("--one-at-a-time", action="store_true",
                         help="place the functional calls one by one (for screen recordings)")
@@ -388,6 +421,7 @@ def main() -> int:
             [lab.call("staff", cid) for cid in clinics],
             [lab.call("wrong-key", clinics[1]), lab.call("no-input", clinics[2]),
              lab.call("hangup-in-menu", clinics[3]), lab.call("voicemail", clinics[4])],
+            [lab.call("book", clinics[0]), lab.call("book", clinics[2])],
         ]
         if args.one_at_a_time:
             batches = [[c] for batch in batches for c in batch]
@@ -398,6 +432,13 @@ def main() -> int:
             if not args.one_at_a_time:
                 print(f"  batch of {len(batch)}: {done} logged")
         sections.append(("Functional", list(all_calls)))
+
+    if args.only == "booking":
+        print("Booking calls: press 1, hear the next free slots, press 2, hear the confirmation ...")
+        batch = [lab.call("book", clinics[0]), lab.call("book", clinics[2])]
+        lab.run_batch(batch, timeout=120, stagger=1.0)
+        all_calls += batch
+        sections.append(("Booking", list(batch)))
 
     load_info = {}
     if args.only in (None, "load"):

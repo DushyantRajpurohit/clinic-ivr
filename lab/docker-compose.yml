@@ -98,6 +98,9 @@ services:
       SIP_TRANSFER_URI_TEMPLATE: "sip:{number}@${LAB_IP}:5062"
       # live call steps for the lab console (lab/console)
       CLINIC_IVR_LIVE_DIR: /data/live
+      # demo appointment book (booking/server.py, started by run.sh)
+      CLINIC_IVR_BOOKING_URL: "http://127.0.0.1:8095"
+      CLINIC_IVR_BOOKING_TOKEN: lab-booking-token
       SMTP_PASSWORD: ""
       WEBHOOK_SECRET: ""
     volumes:

@@ -118,6 +118,8 @@ defaults:
   # What each key does on the clinic menu.
   #   staff          transfer to this clinic's staff (then voicemail)
   #   voicemail      leave a message
+  #   book           offer the next free slots from the booking system and book
+  #                  one (needs CLINIC_IVR_BOOKING_URL; see booking/server.py)
   #   info:<name>    play prompt <name> (timings, directions...) then menu
   #   clinic:<id>    send the caller to another clinic's menu
   menu:

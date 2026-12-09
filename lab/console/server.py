@@ -86,6 +86,7 @@ STEP_LABEL = {
     "menu": "Main menu", "info": "Listening to information", "closed": "Clinic closed message",
     "ringing": "Transferring to staff", "connected": "Put through to staff",
     "voicemail": "Leaving a voicemail", "unknown": "Unknown number",
+    "booking": "Choosing an appointment", "booked": "Appointment booked",
 }
 
 
@@ -178,6 +179,7 @@ def build_state():
             "language": {"hi": "Hindi", "en": "English"}.get(s.get("language", ""), ""),
             "keys": s.get("keys", []), "step": step, "label": label,
             "seconds": int(now - s.get("started", now)), "source": "agent",
+            "slot": s.get("slot", ""),
         })
     channels = _asterisk["channels"]
     staff_legs = []

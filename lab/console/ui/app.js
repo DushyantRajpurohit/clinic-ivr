@@ -21,11 +21,11 @@ const ACCOUNTS = {
 };
 const TRACK = ["dial", "trunk", "language", "welcome", "menu", "ringing", "outcome"];
 const STEP_TO_NODE = { routing: "trunk", language: "language", welcome: "welcome", menu: "menu",
-  info: "menu", ringing: "ringing", connected: "outcome", voicemail: "outcome", closed: "outcome",
+  info: "menu", booking: "menu", booked: "outcome", ringing: "ringing", connected: "outcome", voicemail: "outcome", closed: "outcome",
   unknown: "outcome" };
 // Call-log outcomes written by the agent.
 const OUTCOME = {
-  transferred: "Put through", voicemail: "Voicemail", missed: "Missed", all_busy: "Missed",
+  transferred: "Put through", booked: "Booked", voicemail: "Voicemail", missed: "Missed", all_busy: "Missed",
   closed: "Closed", unknown: "Unknown number", transfer_error: "Transfer failed",
   menu: "Hung up", info: "Hung up", welcome: "Hung up", language: "Hung up", abandoned: "Hung up",
   transfer: "Hung up",
@@ -37,6 +37,7 @@ const STAGE_TEXT = {
   unknown: "number not in service",
 };
 const PUT_THROUGH = new Set(["transferred"]);
+const fmtSlot = (s) => (s ? new Date(`${s}:00`).toLocaleString("en-IN", { weekday: "short", hour: "numeric", minute: "2-digit" }) : "");
 const KEYS = [["1", ""], ["2", "ABC"], ["3", "DEF"], ["4", "GHI"], ["5", "JKL"], ["6", "MNO"],
   ["7", "PQRS"], ["8", "TUV"], ["9", "WXYZ"], ["*", ""], ["0", "+"], ["#", ""]];
 const ICON = {
@@ -389,6 +390,9 @@ async function pollState() {
   if (call.step === "connected") {
     $("[data-outcome]").textContent = "Put through to staff";
     $("[data-outcome-sub]").textContent = call.label;
+  } else if (call.step === "booked") {
+    $("[data-outcome]").textContent = "Appointment booked";
+    $("[data-outcome-sub]").textContent = call.slot ? call.slot.replace("T", " ") : "";
   } else if (call.step === "voicemail") {
     $("[data-outcome]").textContent = "Voicemail";
     $("[data-outcome-sub]").textContent = "Recording the message";
@@ -491,8 +495,9 @@ function renderCalls(focusPager) {
     const keys = (c.keys || []).length ? ` · keys ${c.keys.join(" ")}` : "";
     const what = PUT_THROUGH.has(c.outcome) ? `To staff ${prettyNumber(c.transfer_to)}${keys}`
       : c.outcome === "voicemail" ? `${c.voicemail_seconds} s message${keys}`
+      : c.outcome === "booked" ? `${fmtSlot(c.booking_slot)} · ${c.booking_id}${keys}`
       : `${esc(STAGE_TEXT[c.outcome] || c.outcome)}${keys}`;
-    const kind = c.outcome === "voicemail" ? "voicemail" : PUT_THROUGH.has(c.outcome) ? "answered" : "missed";
+    const kind = c.outcome === "voicemail" ? "voicemail" : PUT_THROUGH.has(c.outcome) || c.outcome === "booked" ? "answered" : "missed";
     const icon = kind === "voicemail" ? ICON.voicemail : kind === "answered" ? ICON.phone : ICON.missed;
     return `<li class="call-row o-${kind} ${fresh.has(c.call_id) ? "fresh" : ""}">
       <span class="badge-dot">${icon}</span>

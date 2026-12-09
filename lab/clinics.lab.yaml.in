@@ -51,7 +51,7 @@ defaults:
     - mon-sun 00:00-24:00
   holidays: []
   menu:
-    "1": staff
+    "1": book
     "2": info:timings
     "3": info:directions
     "9": voicemail
