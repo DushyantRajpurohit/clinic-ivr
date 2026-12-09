@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clinic IVR: how Jio calls reach our server</title>
+<style>
+@font-face { font-family: "Inter"; src: url("../lab/console/ui/fonts/inter-100_900-normal.woff2") format("woff2"); font-weight: 100 900; }
+@page { size: A4; margin: 16mm 16mm 18mm; }
+:root { --ink: #1d1d1f; --muted: #5f5f66; --line: #d2d2d7; --soft: #f5f5f7; --accent: #0071e3; --green: #1a7f37; --amber: #a85400; }
+* { box-sizing: border-box; }
+html { font-family: "Inter", "Segoe UI", sans-serif; font-feature-settings: "cv11", "ss03"; color: var(--ink);
+  font-size: 10pt; line-height: 1.5; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; }
+h1 { font-size: 24pt; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 6px; font-weight: 700; }
+h2 { font-size: 14.5pt; letter-spacing: -0.015em; margin: 22px 0 8px; font-weight: 650; break-after: avoid; }
+h3 { font-size: 11pt; margin: 14px 0 4px; font-weight: 650; break-after: avoid; }
+p { margin: 0 0 8px; }
+ul, ol { margin: 0 0 8px; padding-left: 18px; }
+li { margin: 2px 0; }
+code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 8.6pt; background: var(--soft); padding: 0 3px; border-radius: 3px; }
+.sub { color: var(--muted); font-size: 11pt; margin-bottom: 14px; }
+.meta { color: var(--muted); font-size: 8.8pt; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 6px 0; margin: 10px 0 16px; }
+table { width: 100%; border-collapse: collapse; margin: 6px 0 12px; font-size: 8.9pt; break-inside: auto; }
+th, td { text-align: left; vertical-align: top; padding: 5px 7px; border-bottom: 1px solid var(--line); }
+th { background: var(--soft); font-weight: 600; }
+tr { break-inside: avoid; }
+.box { background: var(--soft); border-radius: 8px; padding: 10px 12px; margin: 8px 0 12px; break-inside: avoid; }
+.box.blue { background: #eaf3fe; }
+.box.amber { background: #fff4e5; }
+.box b.t { display: block; margin-bottom: 3px; }
+figure { margin: 8px 0 14px; break-inside: avoid; }
+figcaption { color: var(--muted); font-size: 8.6pt; margin-top: 4px; }
+svg { width: 100%; height: auto; display: block; }
+svg text { font-family: "Inter", "Segoe UI", sans-serif; }
+.steps { counter-reset: s; list-style: none; padding: 0; }
+.steps > li { counter-increment: s; position: relative; padding-left: 26px; margin: 6px 0; break-inside: avoid; }
+.steps > li::before { content: counter(s); position: absolute; left: 0; top: 1px; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--accent); color: #fff; font-size: 8pt; font-weight: 700; display: grid; place-items: center; }
+.tag { display: inline-block; font-size: 7.6pt; font-weight: 600; padding: 0 6px; border-radius: 999px; background: #fff4e5; color: var(--amber); }
+.tag.ok { background: #e8f5ec; color: var(--green); }
+.pb { break-before: page; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+</style>
+</head>
+<body>
+
+<h1>How Jio calls reach the clinic IVR</h1>
+<p class="sub">The Jio SIP trunk end to end: what Jio provides, how a patient's call travels to our server, how the server answers it, books an appointment and transfers to staff, and what we configure.</p>
+<p class="meta">Clinic IVR project · 9 December 2026 · Companion to <i>Clinic-IVR-Jio-SIP-Guide.pdf</i> (cost, documents, timeline) and <i>jio-checklist.md</i> (questions for Jio). Items marked <span class="tag">confirm with Jio</span> depend on Jio's written answers.</p>
+
+<h2>In short</h2>
+<ul>
+  <li><b>Jio gives us phone numbers and a private line.</b> Jio assigns six numbers (one per clinic plus the common line) to a <b>SIP trunk</b>. The trunk is delivered over Jio's own fibre to the building where our server sits. It is not a SIM and it does not use the public internet.</li>
+  <li><b>Jio knows a call is ours because of the number.</b> When anyone dials one of our numbers, from any operator, the call is routed into Jio's network. Jio's switch looks the number up, sees that it belongs to our trunk, and sends the call down our line.</li>
+  <li><b>The call arrives as a SIP message.</b> Jio's border server (the <b>SBC</b>) sends an <code>INVITE</code> to our server's IP on port 5060. The voice follows as RTP audio packets on UDP ports 10000–20000.</li>
+  <li><b>Our server already handles that.</b> <code>livekit-sip</code> accepts the call only from Jio's addresses and only for our numbers. It puts the call in a LiveKit room, and our IVR agent joins, picks the clinic from the dialled number, plays the menu, books appointments in free slots, takes voicemail and transfers to staff.</li>
+  <li><b>Integration is configuration, not new code.</b> We enter Jio's addresses and the numbers in <code>config/clinics.yaml</code>, regenerate, deploy, open the firewall to Jio only, and run test calls. This takes 1–2 days after Jio hands over the details.</li>
+</ul>
+
+<figure>
+<svg viewBox="0 -22 760 272" role="img" aria-label="Call path from patient to IVR server">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d1d1f"/></marker>
+    <marker id="arb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0071e3"/></marker>
+  </defs>
+  <!-- zones -->
+  <rect x="2" y="20" width="150" height="190" rx="10" fill="#f5f5f7"/>
+  <text x="77" y="40" text-anchor="middle" font-size="11" font-weight="600" fill="#5f5f66">PATIENT</text>
+  <rect x="166" y="20" width="270" height="190" rx="10" fill="#fff4e5"/>
+  <text x="301" y="40" text-anchor="middle" font-size="11" font-weight="600" fill="#a85400">JIO NETWORK</text>
+  <rect x="450" y="20" width="308" height="190" rx="10" fill="#eaf3fe"/>
+  <text x="604" y="40" text-anchor="middle" font-size="11" font-weight="600" fill="#0071e3">CLINIC SITE (OUR SERVER)</text>
+
+  <!-- patient -->
+  <rect x="22" y="70" width="110" height="56" rx="8" fill="#fff" stroke="#d2d2d7"/>
+  <text x="77" y="94" text-anchor="middle" font-size="12" font-weight="600">Patient's phone</text>
+  <text x="77" y="111" text-anchor="middle" font-size="10" fill="#5f5f66">dials 0120 456 7891</text>
+  <rect x="22" y="142" width="110" height="48" rx="8" fill="#fff" stroke="#d2d2d7"/>
+  <text x="77" y="162" text-anchor="middle" font-size="11" font-weight="600">Their operator</text>
+  <text x="77" y="177" text-anchor="middle" font-size="9.5" fill="#5f5f66">Airtel, Vi, BSNL, Jio</text>
+  <line x1="77" y1="126" x2="77" y2="140" stroke="#1d1d1f" marker-end="url(#ar)"/>
+
+  <!-- jio -->
+  <rect x="180" y="70" width="112" height="56" rx="8" fill="#fff" stroke="#d2d2d7"/>
+  <text x="236" y="92" text-anchor="middle" font-size="11.5" font-weight="600">Jio switch</text>
+  <text x="236" y="107" text-anchor="middle" font-size="9.5" fill="#5f5f66">number → our trunk</text>
+  <text x="236" y="119" text-anchor="middle" font-size="9.5" fill="#5f5f66">(6 DIDs registered)</text>
+  <rect x="310" y="70" width="112" height="56" rx="8" fill="#fff" stroke="#d2d2d7"/>
+  <text x="366" y="92" text-anchor="middle" font-size="11.5" font-weight="600">Jio SBC</text>
+  <text x="366" y="107" text-anchor="middle" font-size="9.5" fill="#5f5f66">border server, sends</text>
+  <text x="366" y="119" text-anchor="middle" font-size="9.5" fill="#5f5f66">SIP + RTP to us</text>
+  <path d="M132 166 C 160 166, 160 98, 178 98" fill="none" stroke="#1d1d1f" marker-end="url(#ar)"/>
+  <line x1="292" y1="98" x2="308" y2="98" stroke="#1d1d1f" marker-end="url(#ar)"/>
+  <rect x="245" y="148" width="177" height="44" rx="8" fill="#fff" stroke="#d2d2d7" stroke-dasharray="4 3"/>
+  <text x="333" y="166" text-anchor="middle" font-size="11" font-weight="600">Jio fibre + router (CPE)</text>
+  <text x="333" y="181" text-anchor="middle" font-size="9.5" fill="#5f5f66">private network, not internet</text>
+  <line x1="366" y1="126" x2="366" y2="146" stroke="#1d1d1f" marker-end="url(#ar)"/>
+
+  <!-- server -->
+  <rect x="466" y="148" width="96" height="44" rx="8" fill="#fff" stroke="#0071e3"/>
+  <text x="514" y="166" text-anchor="middle" font-size="10.5" font-weight="600">Firewall</text>
+  <text x="514" y="181" text-anchor="middle" font-size="9" fill="#5f5f66">only Jio's IPs</text>
+  <line x1="422" y1="170" x2="464" y2="170" stroke="#0071e3" stroke-width="1.6" marker-end="url(#arb)"/>
+  <text x="443" y="163" text-anchor="middle" font-size="8.5" fill="#0071e3">LAN 2</text>
+  <rect x="466" y="70" width="96" height="56" rx="8" fill="#fff" stroke="#0071e3"/>
+  <text x="514" y="92" text-anchor="middle" font-size="11" font-weight="600">livekit-sip</text>
+  <text x="514" y="107" text-anchor="middle" font-size="9.5" fill="#5f5f66">:5060 SIP</text>
+  <text x="514" y="119" text-anchor="middle" font-size="9.5" fill="#5f5f66">:10000-20000 RTP</text>
+  <line x1="514" y1="148" x2="514" y2="128" stroke="#0071e3" stroke-width="1.6" marker-end="url(#arb)"/>
+  <rect x="580" y="70" width="80" height="56" rx="8" fill="#fff" stroke="#0071e3"/>
+  <text x="620" y="92" text-anchor="middle" font-size="11" font-weight="600">LiveKit</text>
+  <text x="620" y="107" text-anchor="middle" font-size="9.5" fill="#5f5f66">call room</text>
+  <line x1="562" y1="98" x2="578" y2="98" stroke="#0071e3" stroke-width="1.6" marker-end="url(#arb)"/>
+  <rect x="676" y="70" width="70" height="56" rx="8" fill="#0071e3"/>
+  <text x="711" y="94" text-anchor="middle" font-size="11" font-weight="600" fill="#fff">IVR</text>
+  <text x="711" y="109" text-anchor="middle" font-size="11" font-weight="600" fill="#fff">agent</text>
+  <line x1="660" y1="98" x2="674" y2="98" stroke="#0071e3" stroke-width="1.6" marker-end="url(#arb)"/>
+  <rect x="580" y="148" width="166" height="44" rx="8" fill="#fff" stroke="#d2d2d7"/>
+  <text x="663" y="166" text-anchor="middle" font-size="10.5" font-weight="600">Booking system · call log</text>
+  <text x="663" y="181" text-anchor="middle" font-size="9" fill="#5f5f66">alerts · voicemail recordings</text>
+  <line x1="711" y1="126" x2="711" y2="146" stroke="#0071e3" stroke-width="1.6" marker-end="url(#arb)"/>
+
+  <!-- transfer back -->
+  <path d="M711 70 C 711 -14, 366 -14, 366 68" fill="none" stroke="#a85400" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+  <text x="540" y="-10" text-anchor="middle" font-size="9.5" fill="#a85400">"Press 0": transfer request (SIP REFER) back to Jio, which rings the staff mobile</text>
+  <text x="380" y="236" text-anchor="middle" font-size="9.5" fill="#5f5f66">Inbound call: solid arrows. Everything right of the router runs on our server, in Docker.</text>
+</svg>
+<figcaption>Figure 1. The path of one call. Jio owns everything up to its router in our building. We own the server behind it.</figcaption>
+</figure>
+
+<h2>1. What Jio provides and what we give Jio</h2>
+<table>
+  <tr><th style="width:30%">Jio provides</th><th>What it is</th><th style="width:24%">Where it goes in our setup</th></tr>
+  <tr><td><b>SIP trunk</b>, 10 channels</td><td>Up to 10 calls at once across all clinics. Jio enforces the limit; an 11th caller gets busy. <span class="tag">confirm with Jio</span> 10 vs their stated 30-channel minimum.</td><td><code>trunk.max_channels</code> (record only)</td></tr>
+  <tr><td><b>6 phone numbers (DIDs)</b> and a pilot number</td><td>One number per clinic plus the common line. The pilot is the trunk's main number; the DIDs ride on it.</td><td><code>clinics[].did</code>, <code>common_line.did</code></td></tr>
+  <tr><td><b>Fibre and a router (CPE)</b> at the server's address</td><td>Jio lays or connects fibre and installs its device. It hands over one Ethernet port on Jio's private voice network.</td><td>Plugs into the server's second network port</td></tr>
+  <tr><td><b>SBC addresses</b> (primary + secondary), port, transport</td><td>The Jio servers that send us calls and receive ours. Usually UDP 5060.</td><td><code>trunk.sbc_hosts</code>, <code>trunk.sbc_port</code></td></tr>
+  <tr><td><b>An IP address for our side</b> of the link, with gateway</td><td>The address our server uses on Jio's network. Jio whitelists it.</td><td><code>site.server_ip</code> + the server's network settings</td></tr>
+  <tr><td><b>Authentication mode</b></td><td>Usually IP-based: Jio trusts our IP and we trust theirs. Some trunks use username/password registration instead.</td><td><code>trunk.auth</code>, <code>JIO_SIP_PASSWORD</code> in <code>.env</code></td></tr>
+  <tr><td><b>Number format</b> on the wire</td><td>Whether numbers arrive and must be sent as <code>+91…</code>, <code>91…</code> or <code>0…</code>.</td><td><code>trunk.number_format</code></td></tr>
+  <tr><td><b>Media (RTP) addresses</b>, if different from the SBC</td><td>Some carriers send audio from other servers than the signalling.</td><td><code>trunk.media_cidrs</code></td></tr>
+  <tr><td><b>Call transfer (SIP REFER)</b> enabled</td><td>Needed for "press 0 for staff". See section 6 for the fallback if Jio refuses.</td><td>No setting; must be enabled by Jio</td></tr>
+  <tr><td><b>DTMF method</b></td><td>How key presses are sent. We need RFC 2833 / RFC 4733 (in the audio stream), the common default.</td><td>No setting</td></tr>
+</table>
+<p><b>We give Jio:</b> our server's IP on their network, SIP port 5060 over UDP, the RTP range 10000–20000, codecs G.711 A-law and µ-law (PCMA/PCMU), and which number to show as caller ID when we transfer a call to a staff mobile.</p>
+
+<h2>2. The physical setup at the site</h2>
+<div class="two">
+<div>
+<p>The trunk is installed at <b>one registered address</b>, and the server must sit there. That can be a clinic or the office. It needs power backup for both the server and Jio's router, since an outage at either takes all five clinics' phones down.</p>
+<ul>
+  <li><b>Network port 1 (office):</b> office LAN and internet, for SSH, updates, email alerts, and the booking system if it is in the cloud.</li>
+  <li><b>Network port 2 (voice):</b> cable to Jio's router. It has its own fixed IP from Jio and only Jio is reachable on it. It needs no internet.</li>
+  <li>If the server has only one port, add a network card (about ₹800–2,500).</li>
+  <li>A <b>route</b> to Jio's SBC addresses goes through port 2. The default route stays on port 1, so voice and internet never mix.</li>
+</ul>
+</div>
+<figure style="margin:0">
+<svg viewBox="0 0 360 230" role="img" aria-label="Server with two network ports">
+  <rect x="130" y="20" width="110" height="190" rx="10" fill="#eaf3fe" stroke="#0071e3"/>
+  <text x="185" y="44" text-anchor="middle" font-size="12" font-weight="650">IVR server</text>
+  <text x="185" y="60" text-anchor="middle" font-size="9.5" fill="#5f5f66">Ubuntu + Docker</text>
+  <rect x="140" y="76" width="90" height="34" rx="6" fill="#fff" stroke="#d2d2d7"/>
+  <text x="185" y="97" text-anchor="middle" font-size="9.5">nftables firewall</text>
+  <rect x="140" y="118" width="90" height="34" rx="6" fill="#fff" stroke="#d2d2d7"/>
+  <text x="185" y="139" text-anchor="middle" font-size="9.5">LiveKit + agent</text>
+  <rect x="140" y="160" width="90" height="34" rx="6" fill="#fff" stroke="#d2d2d7"/>
+  <text x="185" y="181" text-anchor="middle" font-size="9.5">UPS power</text>
+  <rect x="0" y="80" width="84" height="56" rx="8" fill="#f5f5f7"/>
+  <text x="42" y="102" text-anchor="middle" font-size="10.5" font-weight="600">Office LAN</text>
+  <text x="42" y="118" text-anchor="middle" font-size="9" fill="#5f5f66">internet, SSH</text>
+  <line x1="84" y1="108" x2="130" y2="108" stroke="#1d1d1f" stroke-width="1.5"/>
+  <text x="107" y="100" text-anchor="middle" font-size="8.5" fill="#5f5f66">port 1</text>
+  <rect x="276" y="80" width="84" height="56" rx="8" fill="#fff4e5"/>
+  <text x="318" y="102" text-anchor="middle" font-size="10.5" font-weight="600">Jio router</text>
+  <text x="318" y="118" text-anchor="middle" font-size="9" fill="#5f5f66">fibre to Jio SBC</text>
+  <line x1="240" y1="108" x2="276" y2="108" stroke="#a85400" stroke-width="1.5"/>
+  <text x="258" y="100" text-anchor="middle" font-size="8.5" fill="#a85400">port 2</text>
+</svg>
+<figcaption>Figure 2. Two ports keep the voice link separate from the office network.</figcaption>
+</figure>
+</div>
+
+<h2 class="pb">3. How one call reaches our server, step by step</h2>
+<ol class="steps">
+  <li><b>The patient dials the clinic number</b>, say 0120 456 7891, from any phone. Their operator sees the number belongs to Jio (by its number series, or a porting database if the number was ported) and hands the call to Jio.</li>
+  <li><b>Jio's switch looks up the number.</b> It finds 0120 456 7891 on our trunk. This lookup is what "Jio knows the call is ours" means: when Jio activates the trunk, it registers the six numbers against our trunk and our server's IP.</li>
+  <li><b>Jio's SBC sends a SIP <code>INVITE</code></b> down the fibre to our server's IP on port 5060. It carries the dialled number (<i>To</i>), the caller's number (<i>From</i>) and an SDP block saying where Jio wants the audio sent and which codecs it offers.</li>
+  <li><b>The firewall lets it in</b> only because it comes from one of Jio's SBC addresses. Anything else on 5060 is dropped, which blocks the SIP scanners that hit every open phone server.</li>
+  <li><b><code>livekit-sip</code> matches the inbound trunk:</b> the source address is Jio's and the dialled number is one of our six. It answers <code>100 Trying</code>, then <code>200 OK</code> with our own SDP (our IP and an RTP port). Jio replies <code>ACK</code> and the call is up.</li>
+  <li><b>The dispatch rule</b> creates a room called <code>clinic-call-…</code> and asks for the <code>clinic-ivr</code> agent. One of the agent's warm worker processes joins within a second.</li>
+  <li><b>The agent reads the dialled number</b> (<code>sip.trunkPhoneNumber</code>), looks it up in <code>clinics.json</code> and plays that clinic's language menu and greeting. Audio flows as RTP both ways; key presses arrive as RFC 4733 DTMF events.</li>
+  <li><b>The call ends</b> with a <code>BYE</code> from either side: the patient hangs up, or the agent ends the call after booking or voicemail. The agent writes one line to the call log and sends any alert.</li>
+</ol>
+
+<figure>
+<svg viewBox="0 0 760 440" role="img" aria-label="SIP message sequence for a booked call">
+  <defs><marker id="sq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d1d1f"/></marker>
+  <marker id="sqb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0071e3"/></marker>
+  <marker id="sqa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#a85400"/></marker></defs>
+  <g font-size="11" font-weight="650" text-anchor="middle">
+    <rect x="20" y="6" width="120" height="28" rx="6" fill="#f5f5f7"/><text x="80" y="25">Patient</text>
+    <rect x="200" y="6" width="120" height="28" rx="6" fill="#fff4e5"/><text x="260" y="25">Jio SBC</text>
+    <rect x="380" y="6" width="120" height="28" rx="6" fill="#eaf3fe"/><text x="440" y="25">livekit-sip</text>
+    <rect x="540" y="6" width="100" height="28" rx="6" fill="#0071e3"/><text x="590" y="25" fill="#fff">IVR agent</text>
+    <rect x="670" y="6" width="84" height="28" rx="6" fill="#f5f5f7"/><text x="712" y="25">Booking</text>
+  </g>
+  <g stroke="#d2d2d7" stroke-dasharray="3 3"><line x1="80" y1="34" x2="80" y2="432"/><line x1="260" y1="34" x2="260" y2="432"/><line x1="440" y1="34" x2="440" y2="432"/><line x1="590" y1="34" x2="590" y2="432"/><line x1="712" y1="34" x2="712" y2="432"/></g>
+  <g font-size="9.5" stroke-width="1.2">
+    <line x1="80" y1="54" x2="258" y2="54" stroke="#1d1d1f" marker-end="url(#sq)"/><text x="170" y="49" text-anchor="middle">dials clinic (via any operator)</text>
+    <line x1="260" y1="76" x2="438" y2="76" stroke="#1d1d1f" marker-end="url(#sq)"/><text x="350" y="71" text-anchor="middle">INVITE to 1204567891 + SDP</text>
+    <line x1="440" y1="96" x2="262" y2="96" stroke="#1d1d1f" marker-end="url(#sq)"/><text x="350" y="91" text-anchor="middle">100 Trying</text>
+    <line x1="440" y1="116" x2="588" y2="116" stroke="#0071e3" marker-end="url(#sqb)"/><text x="515" y="111" text-anchor="middle" fill="#0071e3">room + dispatch</text>
+    <line x1="440" y1="138" x2="262" y2="138" stroke="#1d1d1f" marker-end="url(#sq)"/><text x="350" y="133" text-anchor="middle">200 OK + our SDP</text>
+    <line x1="260" y1="158" x2="438" y2="158" stroke="#1d1d1f" marker-end="url(#sq)"/><text x="350" y="153" text-anchor="middle">ACK</text>
+    <rect x="80" y="166" width="510" height="20" rx="4" fill="#eaf3fe"/><text x="335" y="180" text-anchor="middle" fill="#0071e3">RTP audio both ways: greeting, recording notice, menu</text>
+    <line x1="80" y1="206" x2="588" y2="206" stroke="#1d1d1f" marker-end="url(#sq)"/><text x="335" y="201" text-anchor="middle">key 1 "book an appointment" (RFC 4733 DTMF)</text>
+    <line x1="590" y1="226" x2="710" y2="226" stroke="#1d1d1f" marker-end="url(#sq)"/><text x="650" y="221" text-anchor="middle">GET free slots</text>
+    <line x1="712" y1="246" x2="592" y2="246" stroke="#1d1d1f" marker-end="url(#sq)"/><text x="650" y="241" text-anchor="middle">10:30, 10:45, 11:00</text>
+    <line x1="590" y1="268" x2="82" y2="268" stroke="#1d1d1f" marker-end="url(#sq)"/><text x="335" y="263" text-anchor="middle">"For today 10:30 AM, press 1. For today 10:45 AM, press 2 …"</text>
+    <line x1="80" y1="290" x2="588" y2="290" stroke="#1d1d1f" marker-end="url(#sq)"/><text x="335" y="285" text-anchor="middle">key 2</text>
+    <line x1="590" y1="310" x2="710" y2="310" stroke="#1d1d1f" marker-end="url(#sq)"/><text x="650" y="305" text-anchor="middle">POST booking 10:45</text>
+    <line x1="712" y1="330" x2="592" y2="330" stroke="#1d1d1f" marker-end="url(#sq)"/><text x="650" y="325" text-anchor="middle">201 booked B7F3A2</text>
+    <line x1="590" y1="352" x2="82" y2="352" stroke="#1d1d1f" marker-end="url(#sq)"/><text x="335" y="347" text-anchor="middle">"Your appointment is booked for today 10:45 AM …"</text>
+    <line x1="590" y1="374" x2="442" y2="374" stroke="#0071e3" marker-end="url(#sqb)"/><text x="515" y="369" text-anchor="middle" fill="#0071e3">end call</text>
+    <line x1="440" y1="396" x2="262" y2="396" stroke="#1d1d1f" marker-end="url(#sq)"/><text x="350" y="391" text-anchor="middle">BYE (200 OK back)</text>
+    <rect x="540" y="408" width="100" height="20" rx="4" fill="#fff4e5"/><text x="590" y="422" text-anchor="middle" fill="#a85400">call log: booked</text>
+  </g>
+</svg>
+<figcaption>Figure 3. Messages for a call that books an appointment. Jio only sees the SIP messages and the audio; the booking happens entirely on our side.</figcaption>
+</figure>
+
+<h2>4. How the server knows which clinic was called</h2>
+<p>All six numbers arrive on the same trunk, port and IP. The only difference is the dialled number in the <code>INVITE</code>. <code>livekit-sip</code> passes it to the agent as <code>sip.trunkPhoneNumber</code>. The agent keeps its last 10 digits and looks them up in the table generated from <code>config/clinics.yaml</code>:</p>
+<table>
+  <tr><th>Dialled number (example)</th><th>Goes to</th><th>What the caller hears</th></tr>
+  <tr><td>0120 456 7891</td><td>Clinic 1</td><td>Clinic 1's greeting and menu</td></tr>
+  <tr><td>0120 456 7892 … 7895</td><td>Clinics 2–5</td><td>Each clinic's own greeting and menu</td></tr>
+  <tr><td>Common line number</td><td>Common line</td><td>"Which clinic?" menu, then that clinic's flow</td></tr>
+  <tr><td>Anything else on the trunk</td><td>Common line, or "not in service" if there is none</td><td>Logged as unknown so a wrong Jio mapping shows up in the log</td></tr>
+</table>
+<p>The numbers above are the lab's. The real ones come from Jio. Jio may write them as <code>+91120…</code> or <code>0120…</code>; matching on the last 10 digits works either way.</p>
+
+<h2>5. Appointment booking during the call</h2>
+<p>Key 1 on a clinic menu is <b>"to book an appointment"</b>. The agent asks the clinic's booking system for the next three free slots, reads them out, and books the one the caller picks:</p>
+<ol class="steps">
+  <li><b>Offer.</b> <code>GET /api/free?clinic=…&amp;limit=3</code> returns the next free 15-minute slots at least 30 minutes ahead. The agent plays "For today 10:30 AM, press 1 …" in the caller's language, then "to speak to our staff, press 0".</li>
+  <li><b>Book.</b> The caller presses 2. <code>POST /api/bookings</code> marks that slot booked only if it is still free. If two callers press for the same slot at once, exactly one wins. The other hears "that time was just booked by someone else" and gets fresh times.</li>
+  <li><b>Confirm.</b> The agent says "Your appointment is booked for today 10:45 AM", ends the call, and writes <code>outcome: booked</code> with the booking ID and slot to the call log.</li>
+  <li><b>Fallbacks.</b> No free slots, booking system down, no key pressed, or 0 pressed: the caller is put through to staff, so nobody gets stuck.</li>
+</ol>
+<div class="box blue"><b class="t">How we know an appointment was booked through the IVR</b>
+Three places record it: the booking system (the slot is marked <i>booked by IVR</i> with the caller's number, call ID and booking ID), the call log (<code>outcome: booked</code>, <code>booking_id</code>, <code>booking_slot</code>), and the live appointment-book page. For the demo the page runs at <code>http://localhost:8095</code>. It shows each clinic's day as a grid of free and booked slots, highlights the three slots a caller is hearing, and lights up the one they book.</div>
+<p><b>Demo vs production.</b> The demo booking system (<code>booking/server.py</code>) stands in for the clinics' real one. For production we write a small adapter that answers the same two requests from the clinic's actual software. Until we know which software the clinics use, the demo book is what the IVR books into. Sending the patient an SMS or WhatsApp confirmation is the natural next step; it needs a sender account, which is separate from Jio.</p>
+
+<h2 class="pb">6. Transferring a call to staff</h2>
+<p>When a caller presses 0, the agent asks <code>livekit-sip</code> to transfer the call. <code>livekit-sip</code> sends Jio a <b>SIP <code>REFER</code></b> naming the staff mobile. Jio then dials the mobile itself and connects the patient to it. Our server drops out and the channel is freed. If the mobile doesn't answer within 20 seconds, the agent tries the next staff number, then plays "all busy" and takes a voicemail.</p>
+<div class="box amber"><b class="t">If Jio does not allow REFER</b>
+This is the one Jio answer that changes the design. The fallback is for our server to dial the staff mobile itself over the same trunk (an outbound call) and bridge the two calls in the LiveKit room. It works with any trunk that allows outbound calls, but each transfer then uses <b>two channels</b> for the whole conversation, and it needs the outbound plan (PLAN 499, not the inbound-only PLAN 99). The code change is small (<code>CreateSIPParticipant</code> into the same room instead of <code>TransferSIPParticipant</code>). We would build it only if Jio says no.</div>
+<p>Also ask Jio which caller ID the staff mobile sees on a transferred call. Ideally it's the patient's number, so staff know who is calling. Some trunks show the clinic's number instead (<code>trunk.outbound_cli</code>).</p>
+
+<h2>7. What runs on our server</h2>
+<table>
+  <tr><th style="width:22%">Component</th><th>Job</th><th style="width:22%">Listens on</th></tr>
+  <tr><td>nftables firewall</td><td>Lets SIP and RTP in only from Jio's addresses; admin access only from the office network.</td><td>Generated by <code>render.py</code>, applied by <code>apply-firewall.sh</code></td></tr>
+  <tr><td><code>livekit-sip</code> v1.27</td><td>Speaks SIP to Jio: answers calls, converts phone audio (G.711) to and from LiveKit, sends REFER for transfers.</td><td>UDP 5060, UDP 10000–20000</td></tr>
+  <tr><td><code>livekit-server</code> v1.13</td><td>Holds one room per call and routes audio between the caller and the agent.</td><td>7880 (API), 50000–60000 (media)</td></tr>
+  <tr><td>Redis</td><td>Shared state between LiveKit and the SIP service.</td><td>127.0.0.1 only</td></tr>
+  <tr><td><code>clinic-ivr</code> agent</td><td>The IVR: menus, booking, transfer, voicemail, call log, alerts. Ten warm processes, one per channel.</td><td>No inbound port</td></tr>
+  <tr><td><code>bootstrap</code></td><td>At deploy, creates the inbound trunk (Jio's addresses and our numbers), the outbound trunk (for transfers) and the dispatch rule.</td><td>Runs once</td></tr>
+  <tr><td>Booking system</td><td>Free slots and bookings. The demo book in the lab; an adapter to the clinic's software in production.</td><td>8095 in the lab</td></tr>
+</table>
+
+<h2>8. What we do when Jio hands over the details</h2>
+<ol class="steps">
+  <li><b>Network:</b> cable port 2 to Jio's router. Set the IP and gateway Jio gave us on that port, with a route to Jio's SBC addresses through it. Check with <code>ping</code> to the SBC if Jio allows it, or <code>sngrep</code> during a test call.</li>
+  <li><b>Config:</b> fill <code>config/clinics.yaml</code>: <code>site.server_ip</code>, <code>trunk.sbc_hosts</code>, <code>trunk.sbc_port</code>, <code>trunk.auth</code>, <code>trunk.number_format</code>, <code>trunk.media_cidrs</code>, and each clinic's <code>did</code> and staff mobiles.</li>
+  <li><b>Generate:</b> <code>python3 generator/render.py config/clinics.yaml</code>. Check <code>build/livekit/trunks.json</code>: six numbers, Jio's addresses.</li>
+  <li><b>Deploy:</b> <code>sudo scripts/deploy.sh config/clinics.yaml</code>. It starts the containers, checks that all prompts exist, and runs <code>bootstrap</code> to create the trunks and dispatch rule.</li>
+  <li><b>Firewall:</b> <code>sudo scripts/apply-firewall.sh</code>. SIP and RTP open to Jio only.</li>
+  <li><b>Test</b> (next section), then run for a week before announcing the numbers.</li>
+</ol>
+
+<h2>9. Tests before go-live</h2>
+<table>
+  <tr><th>Test</th><th>Pass when</th></tr>
+  <tr><td>Call each of the 6 numbers from a Jio, Airtel and Vi mobile, and a landline</td><td>Right clinic's greeting every time; caller ID in the call log</td></tr>
+  <tr><td>Press keys during the menu</td><td>Timings, directions and voicemail respond; wrong key says "not a valid option"</td></tr>
+  <tr><td>Press 1 and book</td><td>Slot booked in the booking system with the caller's number; call log says <code>booked</code></td></tr>
+  <tr><td>Press 0</td><td>Staff mobile rings, shows the expected caller ID, and both sides hear each other</td></tr>
+  <tr><td>Nobody answers the staff phone</td><td>"All busy", beep, voicemail saved and alert sent</td></tr>
+  <tr><td>Call outside clinic hours</td><td>Closed message with timings and 112, then voicemail</td></tr>
+  <tr><td>10 calls at once</td><td>All answered, clean audio; an 11th caller gets busy from Jio</td></tr>
+  <tr><td>Long call (5+ minutes)</td><td>No drop at 30 seconds or 15 minutes (Jio session timers)</td></tr>
+</table>
+
+<h2>10. The clinics' existing numbers</h2>
+<p>Patients already know the clinics' current numbers. There are two ways to keep them:</p>
+<ul>
+  <li><b>Call forwarding</b> (fastest). Each existing line forwards all calls to its new Jio number. Nothing changes for patients, and it can be switched off instantly if anything goes wrong. The clinic may pay for the forwarded leg on the old line.</li>
+  <li><b>Porting to the trunk.</b> Move the numbers onto the Jio trunk permanently. Whether landline or mobile numbers can be ported onto a SIP trunk is <span class="tag">confirm with Jio</span>. It takes longer and needs the current provider's release.</li>
+</ul>
+<p>Recommendation: start with forwarding for the pilot clinic, and port once the IVR has run cleanly for a month.</p>
+
+<h2>11. When something goes wrong</h2>
+<table>
+  <tr><th style="width:32%">Symptom</th><th>Likely cause</th></tr>
+  <tr><td>Calls never reach us (no INVITE in <code>sngrep</code>)</td><td>Trunk not activated, wrong IP whitelisted by Jio, cable or route on the wrong port, firewall missing Jio's address</td></tr>
+  <tr><td>Rejected with 403 / 404</td><td>Number format differs (<code>+91</code> vs <code>0</code>), or the number is not in the inbound trunk</td></tr>
+  <tr><td>Call connects but silent, or one-way audio</td><td>RTP blocked by the firewall, or our SDP advertises the wrong IP (<code>site.server_ip</code>)</td></tr>
+  <tr><td>Keys do nothing</td><td>Jio sends DTMF as SIP INFO, not RFC 4733: ask Jio to switch</td></tr>
+  <tr><td>Press 0 fails or drops the call</td><td>REFER not enabled by Jio, or the staff number format or caller ID is rejected</td></tr>
+  <tr><td>Drops after about 30 s</td><td>ACK or RTP not arriving: usually a firewall or routing issue on port 2</td></tr>
+</table>
+
+<h2>12. Questions that must come back from Jio in writing</h2>
+<ol>
+  <li>Is SIP REFER (call transfer) supported on the trunk, and which caller ID does the transferred leg show?</li>
+  <li>SBC signalling and media addresses, port and transport; our IP and gateway on the link.</li>
+  <li>IP-based or registration authentication?</li>
+  <li>Number format inbound and outbound (<code>+91</code>, <code>91</code> or <code>0</code>).</li>
+  <li>DTMF method (we need RFC 2833 / 4733).</li>
+  <li>Channels: is 10 possible, or is the minimum 30? Is ₹499 per channel or per trunk?</li>
+  <li>Can existing clinic numbers be ported to the trunk, or only forwarded?</li>
+  <li>Session timer values, test numbers, and the installation date.</li>
+</ol>
+<p style="color:var(--muted); font-size:8.6pt; margin-top:14px">Cost (about ₹5,900–17,700 a month for 10–30 channels on PLAN 499, incl. GST), documents and the 2–4 week timeline are in the Jio SIP guide. Jio's exact hand-off (router model, addressing, pilot number) varies by site; the written answers above settle it.</p>
+
+</body>
+</html>
